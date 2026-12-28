@@ -391,6 +391,7 @@ pub struct SidebarView {
     agents_panel: Option<Entity<AgentsPanel>>,
     collapsed_teams: HashSet<String>,
     revealed_channel_teams: HashSet<String>,
+    selected_team: Option<String>,
     hidden_teams_open: bool,
     chats_scroll: ScrollHandle,
     older_chats_trigger_top: Cell<Option<f32>>,
@@ -520,6 +521,7 @@ impl SidebarView {
             agents_panel,
             collapsed_teams,
             revealed_channel_teams: HashSet::new(),
+            selected_team: None,
             hidden_teams_open: false,
             chats_scroll: ScrollHandle::new(),
             older_chats_trigger_top: Cell::new(None),
@@ -1968,6 +1970,78 @@ impl SidebarView {
         cx.notify();
     }
 
+    fn selected_team_id(&self, cx: &App) -> Option<String> {
+        let teams = &self.state.read(cx).sidebar.teams;
+        if teams.is_empty() {
+            return None;
+        }
+        self.selected_team
+            .as_ref()
+            .filter(|team_id| teams.iter().any(|entry| &entry.team.id == *team_id))
+            .cloned()
+            .or_else(|| {
+                self.state
+                    .read(cx)
+                    .selection
+                    .as_ref()
+                    .and_then(|selection| match selection {
+                        Selection::Channel(channel_id) => teams
+                            .iter()
+                            .find(|entry| {
+                                entry.channels.iter().any(|channel| &channel.id == channel_id)
+                            })
+                            .map(|entry| entry.team.id.clone()),
+                        Selection::Chat(_) => None,
+                    })
+            })
+            .or_else(|| Some(teams[0].team.id.clone()))
+    }
+
+    fn team_selector_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.clone();
+        let view = cx.entity().downgrade();
+        let label = self
+            .selected_team_id(cx)
+            .and_then(|team_id| {
+                self.state
+                    .read(cx)
+                    .sidebar
+                    .teams
+                    .iter()
+                    .find(|entry| entry.team.id == team_id)
+                    .map(|entry| entry.team.name.clone())
+            })
+            .unwrap_or_else(|| tr("rail.teams"));
+        Button::new("team-selector")
+            .ghost()
+            .label(label)
+            .dropdown_menu(move |menu, _, cx| {
+                let mut menu = menu;
+                let teams = state.read(cx).sidebar.teams.clone();
+                for entry in teams {
+                    let team_id = entry.team.id.clone();
+                    let team_state = state.clone();
+                    let team_view = view.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(entry.team.name.clone()).on_click(move |_, _, cx| {
+                            let team_id = team_id.clone();
+                            let team_state = team_state.clone();
+                            team_view
+                                .update(cx, |view, cx| {
+                                    view.selected_team = Some(team_id.clone());
+                                    cx.notify();
+                                })
+                                .ok();
+                            team_state.update(cx, |state, cx| {
+                                state.select_first_channel_in_team(&team_id, cx)
+                            });
+                        }),
+                    );
+                }
+                menu
+            })
+    }
+
     fn channels_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let (sidebar, pinned_ids, selected, team_photos) = {
             let state = self.state.read(cx);
@@ -1989,6 +2063,9 @@ impl SidebarView {
         };
         let filtering = self.channel_filter.is_active();
         let mut sidebar = sidebar;
+        if let Some(team_id) = self.selected_team_id(cx) {
+            sidebar.teams.retain(|entry| entry.team.id == team_id);
+        }
         let pinned_ids = if filtering {
             sidebar.teams = self.channel_filter.apply(&sidebar.teams);
             Vec::new()
@@ -2506,6 +2583,7 @@ impl Render for SidebarView {
                     .flex_none()
                     .child(
                         page_header(&self.tab.title())
+                            .child(self.team_selector_button(cx))
                             .child(self.channel_list_menu_button(cx))
                             .child(self.channel_filter_button(cx))
                             .child(self.new_channel_items_button(cx)),

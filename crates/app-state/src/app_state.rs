@@ -1842,6 +1842,19 @@ impl AppState {
         }
     }
 
+    /// Selects the first visible channel in `team_id`, used by the Matrix team selector.
+    pub fn select_first_channel_in_team(&mut self, team_id: &str, cx: &mut Context<Self>) {
+        if let Some(channel) = self
+            .sidebar
+            .teams
+            .iter()
+            .find(|entry| entry.team.id == team_id)
+            .and_then(|entry| entry.channels.first())
+        {
+            self.select(Selection::Channel(channel.id.clone()), cx);
+        }
+    }
+
     pub fn mark_channel_read(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         if self.mode.read_only {
             return;
