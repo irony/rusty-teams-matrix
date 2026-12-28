@@ -45,6 +45,46 @@ pub const MATRIX_HOMESERVER_ENV: &str = "TEAMS_MATRIX_HOMESERVER";
 /// Resolves the homeserver from `--matrix-homeserver`, then `TEAMS_MATRIX_HOMESERVER`.
 /// Missing configuration is returned as a user-facing message instead of silently targeting
 /// a specific hosted instance.
+const MATRIX_HOMESERVER_META_KEY: &str = "matrix.homeserver";
+
+/// Reads the homeserver remembered from the first-run Matrix dialog.
+pub fn stored_matrix_homeserver(store: &Store) -> Option<String> {
+    store
+        .meta(MATRIX_HOMESERVER_META_KEY)
+        .ok()
+        .flatten()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// Stores the homeserver for later Matrix runs. It is not a secret; tokens stay in the keyring.
+pub fn store_matrix_homeserver(store: &Store, homeserver: &str) -> Result<(), String> {
+    let homeserver = validate_matrix_homeserver(homeserver)?;
+    store
+        .set_meta(MATRIX_HOMESERVER_META_KEY, &homeserver)
+        .map_err(|error| format!("could not save the Matrix homeserver: {error}"))
+}
+
+/// Resolves the homeserver from an explicit flag, environment, or the saved first-run value.
+pub fn matrix_homeserver_from_config_and_store(
+    store: &Store,
+    explicit: Option<&str>,
+) -> Result<String, String> {
+    if explicit.is_some_and(|value| !value.trim().is_empty()) {
+        return matrix_homeserver_from_config(explicit);
+    }
+    if std::env::var(MATRIX_HOMESERVER_ENV)
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty())
+    {
+        return matrix_homeserver_from_config(None);
+    }
+    if let Some(homeserver) = stored_matrix_homeserver(store) {
+        return validate_matrix_homeserver(&homeserver);
+    }
+    matrix_homeserver_from_config(None)
+}
+
 pub fn matrix_homeserver_from_config(explicit: Option<&str>) -> Result<String, String> {
     if let Some(homeserver) = explicit.filter(|value| !value.trim().is_empty()) {
         return validate_matrix_homeserver(homeserver);

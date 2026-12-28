@@ -220,6 +220,9 @@ pub struct AppState {
     pub matrix_sign_in_error: Option<String>,
     /// The homeserver selected for the Matrix session.
     pub matrix_homeserver: String,
+    /// Set on first Matrix start when no homeserver is configured yet.
+    pub matrix_homeserver_setup: bool,
+    pub matrix_homeserver_setup_error: Option<String>,
     pub matrix_sign_in_submitting: bool,
     /// A new Matrix sign-in attempt invalidates an older callback task that finishes late.
     pub matrix_sign_in_generation: u64,
@@ -474,6 +477,9 @@ impl AppState {
 
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
         let sidebar = store.sidebar().unwrap_or_default();
+        let stored_matrix_homeserver = crate::backend::stored_matrix_homeserver(&store);
+        let matrix_homeserver_setup = mode.matrix
+            && crate::backend::matrix_homeserver_from_config_and_store(&store, None).is_err();
         let speed_dial = crate::call::speed_dial::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
         let notifications_paused_until = crate::notify::pause::load(&store);
@@ -522,7 +528,9 @@ impl AppState {
             browser_sign_in: BrowserSignInState::Idle,
             matrix_sign_in_open: false,
             matrix_sign_in_error: None,
-            matrix_homeserver: String::new(),
+            matrix_homeserver: stored_matrix_homeserver.unwrap_or_default(),
+            matrix_homeserver_setup,
+            matrix_homeserver_setup_error: None,
             matrix_sign_in_submitting: false,
             matrix_sign_in_generation: 0,
             sign_in_host: None,
@@ -2070,6 +2078,27 @@ impl AppState {
             cx.emit(AppEvent::Directory);
         }
         cx.notify();
+    }
+
+    /// Saves the first-run Matrix homeserver and advances to the MAS sign-in step.
+    pub fn submit_matrix_homeserver(&mut self, homeserver: String, cx: &mut Context<Self>) {
+        match crate::backend::store_matrix_homeserver(&self.store, &homeserver) {
+            Ok(()) => {
+                self.matrix_homeserver = crate::backend::validate_matrix_homeserver(&homeserver)
+                    .unwrap_or_else(|_| homeserver.trim().trim_end_matches('/').to_owned());
+                self.matrix_homeserver_setup = false;
+                self.matrix_homeserver_setup_error = None;
+                self.matrix_sign_in_error = None;
+                self.connection = ConnectionState::LoginRequired;
+                self.refresh_connection_banner(cx);
+                cx.emit(AppEvent::Status);
+                cx.notify();
+            }
+            Err(error) => {
+                self.matrix_homeserver_setup_error = Some(error);
+                cx.notify();
+            }
+        }
     }
 
     /// Starts Matrix Authentication Service (MAS) sign-in in the OS browser once the

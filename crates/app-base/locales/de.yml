@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: Live-Updates nicht verfügbar
     last_synced: "Zuletzt synchronisiert %{time}"
     sign_in_page: "Anmeldeseite: %{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "Bei Matrix anmelden"
     hint: "Fahre im Browser fort, um dich mit deinem Matrix-Konto anzumelden. Deine Sitzungstoken werden sicher im Schlüsselbund gespeichert."

@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: Canlı güncellemeler kullanılamıyor
     last_synced: Son eşitleme %{time}
     sign_in_page: "Oturum açma sayfası: %{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "Matrix’e giriş yap"
     hint: "Matrix hesabınızla giriş yapmak için tarayıcıda devam edin. Oturum belirteçleri sistem anahtar zincirinde güvenle saklanır."

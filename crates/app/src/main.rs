@@ -25,6 +25,8 @@ mod linux_install;
 mod linux_park;
 mod linux_update;
 mod loaded_orgs;
+#[cfg(target_os = "macos")]
+mod mac_icon;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
 mod main_window;
@@ -383,6 +385,7 @@ fn main() {
     // The Dock menu's Quit, a `quit` Apple Event and log out ask or hang up like Cmd+Q.
     #[cfg(target_os = "macos")]
     mac_terminate::install();
+    mac_icon::install();
 
     application
         .with_assets(app_base::assets::AppAssets)

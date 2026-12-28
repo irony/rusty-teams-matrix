@@ -17,6 +17,7 @@ use super::call_pop_out::zoom_listener;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
 use super::cold_start_email::ColdStartEmailPrompt;
+use super::matrix_homeserver_prompt::MatrixHomeserverPrompt;
 use super::connection_banner::render_connection_banner;
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
@@ -315,6 +316,8 @@ pub struct AppShell {
     splash: Splash,
     /// Cold-start email prompt (ADR 0031); `Some` only while [`Mode::needs_email_prompt`] holds.
     email_prompt: Option<Entity<ColdStartEmailPrompt>>,
+    /// First-run Matrix homeserver prompt; `Some` while no homeserver is saved or configured.
+    matrix_homeserver_prompt: Option<Entity<MatrixHomeserverPrompt>>,
     toasts: NoticeToasts,
     user_input: Arc<UserInput>,
     _subscription: Subscription,
@@ -640,6 +643,10 @@ impl AppShell {
             .mode
             .needs_email_prompt
             .then(|| cx.new(|cx| ColdStartEmailPrompt::new(state.clone(), window, cx)));
+        let matrix_homeserver_prompt = state
+            .read(cx)
+            .matrix_homeserver_setup
+            .then(|| cx.new(|cx| MatrixHomeserverPrompt::new(state.clone(), window, cx)));
         let mut shell = AppShell {
             meeting_banner: cx.new(|cx| meeting_banner::MeetingBanner::new(state.clone(), cx)),
             state,
@@ -677,6 +684,7 @@ impl AppShell {
             update: UpdateStatus::UpToDate,
             splash: Splash::default(),
             email_prompt,
+            matrix_homeserver_prompt,
             toasts: NoticeToasts::default(),
             user_input,
             _subscription: subscription,
@@ -1407,9 +1415,11 @@ impl AppShell {
 
 impl AppShell {
     fn render_splash(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.state.read(cx).mode.needs_email_prompt {
-            // The cold-start email prompt (ADR 0031) owns the screen instead; there is no
-            // backend/browser running yet for the splash's connection/browser-sign-in facts.
+        if self.state.read(cx).mode.needs_email_prompt
+            || self.state.read(cx).matrix_homeserver_setup
+        {
+            // The cold-start email or Matrix homeserver prompt owns the screen instead; there
+            // is no backend/browser running yet for the splash's connection facts.
             return None;
         }
         let phase = if self.splash.is_up() {
@@ -1632,17 +1642,14 @@ impl Render for AppShell {
                         let matrix = this.state.read(cx).mode.matrix;
                         if matrix {
                             let homeserver = this.state.read(cx).matrix_homeserver.clone();
-                            let homeserver = match crate::backend::matrix_homeserver_from_config(
-                                (!homeserver.is_empty()).then_some(homeserver.as_str()),
-                            ) {
-                                Ok(homeserver) => homeserver,
-                                Err(message) => {
-                                    this.state.update(cx, |state, cx| {
-                                        state.raise_notice(message, None, cx)
-                                    });
-                                    return;
-                                }
-                            };
+                            let homeserver =
+                                match crate::backend::matrix_homeserver_from_config_and_store(
+                                    &this.state.read(cx).store,
+                                    (!homeserver.is_empty()).then_some(homeserver.as_str()),
+                                ) {
+                                    Ok(homeserver) => homeserver,
+                                    Err(_) => return,
+                                };
                             open_matrix_sign_in_dialog(this.state.clone(), homeserver, window, cx);
                             return;
                         }
@@ -1935,6 +1942,7 @@ impl Render for AppShell {
             )
             .children(splash)
             .children(self.email_prompt.clone())
+            .children(self.matrix_homeserver_prompt.clone())
             .children(self.lightbox.clone())
             .children(self.switcher.clone())
             .children(render_task_dialog(self.state.read(cx), window, cx))

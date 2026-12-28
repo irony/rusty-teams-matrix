@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: Aggiornamenti in tempo reale non disponibili
     last_synced: "Ultima sincronizzazione %{time}"
     sign_in_page: "Pagina di accesso: %{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "Accedi a Matrix"
     hint: "Continua nel browser per accedere con il tuo account Matrix. I token di sessione vengono salvati in modo sicuro nel portachiavi di sistema."

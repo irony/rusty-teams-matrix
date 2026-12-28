@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: Mises à jour en direct indisponibles
     last_synced: "Dernière synchronisation %{time}"
     sign_in_page: "Page de connexion : %{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "Se connecter à Matrix"
     hint: "Continuez dans votre navigateur pour vous connecter avec votre compte Matrix. Les jetons de session sont conservés en sécurité dans le trousseau système."

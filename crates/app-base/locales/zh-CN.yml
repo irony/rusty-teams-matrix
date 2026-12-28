@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: 实时更新不可用
     last_synced: "上次同步时间：%{time}"
     sign_in_page: "登录页面：%{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "登录 Matrix"
     hint: "请在浏览器中继续以使用 Matrix 账户登录。会话令牌将安全地保存在系统钥匙串中。"

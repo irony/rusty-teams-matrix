@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: Live updates unavailable
     last_synced: "Last synced %{time}"
     sign_in_page: "Sign-in page: %{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "Sign in to Matrix"
     hint: "Continue in your browser to sign in with your Matrix account. Your session tokens are stored securely in your system keyring."

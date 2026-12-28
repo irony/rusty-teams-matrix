@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: Živé aktualizácie nie sú dostupné
     last_synced: "Naposledy synchronizované %{time}"
     sign_in_page: "Prihlasovacia stránka: %{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "Prihlásiť sa do Matrix"
     hint: "Pokračujte v prehliadači a prihláste sa do účtu Matrix. Tokeny relácie sa bezpečne uložia do systémového kľúčenky."

@@ -42,6 +42,8 @@ pub struct AccountSession {
     browser: Option<crate::linux_browser::BrowserHost>,
     #[cfg(windows)]
     task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    /// The homeserver selected for the Matrix run, when one was configured.
+    matrix_homeserver: Option<String>,
     events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
 }
 
@@ -160,6 +162,11 @@ impl AccountSession {
             });
             open_store(&path)
         };
+        if arguments.matrix
+            && let Some(homeserver) = arguments.matrix_homeserver.as_deref()
+        {
+            let _ = backend::store_matrix_homeserver(&store, homeserver);
+        }
         AccountSession {
             account,
             mode,
@@ -175,6 +182,7 @@ impl AccountSession {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            matrix_homeserver: None,
             events: None,
         }
     }
@@ -244,19 +252,18 @@ impl AccountSession {
     /// Matrix startup: use a saved keyring session when present. Otherwise the shell opens
     /// the in-app sign-in dialog once the window exists.
     fn start_matrix(&mut self, arguments: &Arguments) {
-        let homeserver = match backend::matrix_homeserver_from_config(
+        let homeserver = match backend::matrix_homeserver_from_config_and_store(
+            &self.store,
             arguments.matrix_homeserver.as_deref(),
         ) {
             Ok(homeserver) => homeserver,
-            Err(message) => {
-                let (ui_events, receiver) = mpsc::unbounded_channel();
-                let _ = ui_events.send(BackendEvent::Connection(backend::ConnectionState::Failed(
-                    message,
-                )));
-                self.events = Some(receiver);
+            Err(_) => {
+                // The shell shows the first-run homeserver prompt and starts this backend
+                // once the user enters the address.
                 return;
             }
         };
+        self.matrix_homeserver = Some(homeserver.clone());
         let (ui_events, receiver) = mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -399,6 +406,9 @@ impl AccountSession {
         state.account = self.account;
         state.database = self.database;
         state.orgs = self.orgs;
+        if let Some(homeserver) = self.matrix_homeserver {
+            state.matrix_homeserver = homeserver;
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             state.browser = self.browser.clone().map(|browser| {

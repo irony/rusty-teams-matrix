@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: Оновлення наживо недоступні
     last_synced: "Остання синхронізація %{time}"
     sign_in_page: "Сторінка входу: %{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "Увійти до Matrix"
     hint: "Продовжте в браузері, щоб увійти у свій обліковий запис Matrix. Токени сеансу безпечно зберігаються в системному сховищі ключів."

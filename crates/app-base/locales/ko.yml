@@ -1260,6 +1260,11 @@ auth:
     live_unavailable: "실시간 업데이트를 사용할 수 없음"
     last_synced: "마지막 동기화: %{time}"
     sign_in_page: "로그인 페이지: %{host}"
+  matrix_homeserver:
+    title: "Connect to Matrix"
+    hint: "Enter the address of your Matrix homeserver. Tokens stay in your system keyring."
+    placeholder: "https://matrix.example.org"
+    continue: "Continue"
   matrix_sign_in:
     title: "Matrix 로그인"
     hint: "브라우저에서 계속하여 Matrix 계정으로 로그인하세요. 세션 토큰은 시스템 키링에 안전하게 저장됩니다."
