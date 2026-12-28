@@ -95,14 +95,13 @@ no equivalent for instead of pretending the operation succeeded.
 The app accepts:
 
 ```text
-teams --matrix
-teams --matrix --matrix-homeserver https://matrix.berget.ai
-TEAMS_MATRIX_HOMESERVER=https://matrix.berget.ai teams --matrix
+teams --matrix --matrix-homeserver https://matrix.example.org
+TEAMS_MATRIX_HOMESERVER=https://matrix.example.org teams --matrix
 ```
 
 `MatrixConfig` holds the homeserver, access token, optional refresh token, optional device id
-and sync timeout. The default homeserver is `https://matrix.berget.ai` and a homeserver must
-be HTTP(S). Debug output redacts the access token.
+and sync timeout. A homeserver must be configured with `--matrix-homeserver` or
+`TEAMS_MATRIX_HOMESERVER` and must be HTTP(S). Debug output redacts the access token.
 
 ## Tests
 

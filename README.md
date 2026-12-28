@@ -317,7 +317,7 @@ Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.
 
 ## Matrix integration (experimental)
 
-This fork adds a Matrix backend so Rusty Teams can connect to a Matrix homeserver instead of Microsoft Teams. The target homeserver is **`https://matrix.berget.ai`**, with Matrix Authentication Service at **`https://matrix-account.berget.ai`**.
+This fork adds a Matrix backend so Rusty Teams can connect to a Matrix homeserver instead of Microsoft Teams. Any HTTPS matrix homeserver with Matrix Authentication Service (MAS) can be configured.
 
 ### Run it
 
@@ -325,11 +325,11 @@ This fork adds a Matrix backend so Rusty Teams can connect to a Matrix homeserve
 cargo run -p app -- --matrix
 ```
 
-Use `--matrix-homeserver <URL>` to select another homeserver. The default is `https://matrix.berget.ai`.
+Use `--matrix-homeserver <URL>` or set `TEAMS_MATRIX_HOMESERVER` to select the homeserver. There is no hardcoded default homeserver.
 
 ### Sign-in and tokens
 
-The app signs in through MAS using OAuth 2.0 Authorization Code + PKCE. Use the **Sign in** action to start the flow in your browser and complete the login at `matrix-account.berget.ai`. The browser returns to a loopback callback, the app exchanges the code for a short-lived Matrix access token and a refresh token, and stores both in the OS keyring. The token is never written to the SQLite cache, logs, or command-line arguments.
+The app signs in through MAS using OAuth 2.0 Authorization Code + PKCE. Use the **Sign in** action to start the flow in your browser and complete the login at the homeserver's authentication service. The browser returns to a loopback callback, the app exchanges the code for a short-lived Matrix access token and a refresh token, and stores both in the OS keyring. The token is never written to the SQLite cache, logs, or command-line arguments.
 
 For each sign-in the app registers a native public OAuth client with MAS and binds a fresh loopback callback at `http://127.0.0.1:<port>/callback`. This avoids collisions with another app on a fixed port.
 

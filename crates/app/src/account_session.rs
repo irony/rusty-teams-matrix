@@ -244,10 +244,19 @@ impl AccountSession {
     /// Matrix startup: use a saved keyring session when present. Otherwise the shell opens
     /// the in-app sign-in dialog once the window exists.
     fn start_matrix(&mut self, arguments: &Arguments) {
-        let homeserver = arguments
-            .matrix_homeserver
-            .clone()
-            .unwrap_or_else(|| backend::MATRIX_DEFAULT_HOMESERVER.to_owned());
+        let homeserver = match backend::matrix_homeserver_from_config(
+            arguments.matrix_homeserver.as_deref(),
+        ) {
+            Ok(homeserver) => homeserver,
+            Err(message) => {
+                let (ui_events, receiver) = mpsc::unbounded_channel();
+                let _ = ui_events.send(BackendEvent::Connection(backend::ConnectionState::Failed(
+                    message,
+                )));
+                self.events = Some(receiver);
+                return;
+            }
+        };
         let (ui_events, receiver) = mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {

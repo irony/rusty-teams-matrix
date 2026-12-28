@@ -12,7 +12,7 @@ pub mod model;
 pub mod remote;
 
 pub use client::{
-    DEFAULT_HOMESERVER, DEFAULT_SYNC_TIMEOUT, MATRIX_CLIENT_ID, MatrixClient, MatrixConfig, SyncOutcome,
+    DEFAULT_SYNC_TIMEOUT, MATRIX_CLIENT_ID, MatrixClient, MatrixConfig, SyncOutcome,
 };
 pub use error::MatrixError;
 pub use mapping::{decode_cursor, encode_cursor};

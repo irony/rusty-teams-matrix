@@ -76,7 +76,7 @@ struct Arguments {
     /// A Matrix homeserver backend instead of Teams (`--matrix`). The access token comes from
     /// `RUSTY_TEAMS_MATRIX_TOKEN` (or `MATRIX_ACCESS_TOKEN`), never from the command line.
     matrix: bool,
-    /// `--matrix-homeserver URL`; defaults to `https://matrix.berget.ai`.
+    /// `--matrix-homeserver URL`; falls back to `TEAMS_MATRIX_HOMESERVER`.
     matrix_homeserver: Option<String>,
     account: Option<String>,
     read_only: bool,
@@ -625,16 +625,18 @@ mod tests {
     }
 
     #[test]
-    fn matrix_homeserver_defaults_to_the_berget_homeserver() {
-        assert_eq!(
-            state::backend::MATRIX_DEFAULT_HOMESERVER,
-            "https://matrix.berget.ai"
-        );
+    fn matrix_homeserver_comes_from_the_flag_or_environment() {
         let arguments = parse(&["--matrix"]).expect("parsed");
-        let homeserver = arguments
-            .matrix_homeserver
-            .unwrap_or_else(|| state::backend::MATRIX_DEFAULT_HOMESERVER.to_owned());
-        assert_eq!(homeserver, "https://matrix.berget.ai");
+        assert_eq!(arguments.matrix_homeserver, None);
+        let explicit = parse(&["--matrix", "--matrix-homeserver", "https://matrix.example.org"])
+            .expect("parsed")
+            .matrix_homeserver;
+        assert_eq!(
+            explicit.as_deref(),
+            Some("https://matrix.example.org")
+        );
+        assert!(state::backend::matrix_homeserver_from_config(Some("https://matrix.example.org"))
+            .is_ok());
     }
 
     #[test]
@@ -655,7 +657,7 @@ mod tests {
         for rejected in [
             "http://matrix.example.org",
             "ftp://matrix.example.org",
-            "matrix.berget.ai",
+            "matrix.example.org",
             "https://",
         ] {
             assert!(

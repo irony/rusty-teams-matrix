@@ -22,7 +22,6 @@ use crate::model::{
     MessagesResponse, OAuthTokenResponse, ProfileResponse, RoomEvent, SendResponse, WhoamiResponse,
 };
 
-pub const DEFAULT_HOMESERVER: &str = "https://matrix.berget.ai";
 pub const DEFAULT_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -58,11 +57,6 @@ impl MatrixConfig {
             device_id: None,
             sync_timeout,
         }
-    }
-
-    /// The default Berget homeserver with a required token.
-    pub fn on_default_homeserver(access_token: impl Into<String>) -> Self {
-        MatrixConfig::new(DEFAULT_HOMESERVER, access_token, DEFAULT_SYNC_TIMEOUT)
     }
 
     pub fn with_sync_timeout(mut self, sync_timeout: Duration) -> Self {
