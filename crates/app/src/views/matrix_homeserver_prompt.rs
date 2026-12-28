@@ -83,6 +83,9 @@ impl MatrixHomeserverPrompt {
 
 impl Render for MatrixHomeserverPrompt {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.app.read(cx).matrix_homeserver_setup {
+            return div().into_any_element();
+        }
         let submitting = self.submitting;
         let error = self.app.read(cx).matrix_homeserver_setup_error.clone();
         let app_icon = crate::active_appearance::current(cx).app_icon;
@@ -134,5 +137,6 @@ impl Render for MatrixHomeserverPrompt {
                     .disabled(submitting)
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
             )
+            .into_any_element()
     }
 }
