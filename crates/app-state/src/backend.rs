@@ -39,8 +39,27 @@ pub const MATRIX_TOKEN_ENV: &str = "RUSTY_TEAMS_MATRIX_TOKEN";
 /// Fallback variable for a token that is already exported for other Matrix clients.
 pub const MATRIX_TOKEN_ALT_ENV: &str = "MATRIX_ACCESS_TOKEN";
 
-/// The Matrix homeserver `--matrix` talks to when `--matrix-homeserver` is not given.
-pub const MATRIX_DEFAULT_HOMESERVER: &str = matrix::DEFAULT_HOMESERVER;
+/// The Matrix homeserver env var used when `--matrix-homeserver` is not given.
+pub const MATRIX_HOMESERVER_ENV: &str = "TEAMS_MATRIX_HOMESERVER";
+
+/// Resolves the homeserver from `--matrix-homeserver`, then `TEAMS_MATRIX_HOMESERVER`.
+/// Missing configuration is returned as a user-facing message instead of silently targeting
+/// a specific hosted instance.
+pub fn matrix_homeserver_from_config(explicit: Option<&str>) -> Result<String, String> {
+    if let Some(homeserver) = explicit.filter(|value| !value.trim().is_empty()) {
+        return validate_matrix_homeserver(homeserver);
+    }
+    let env = std::env::var(MATRIX_HOMESERVER_ENV)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(homeserver) = env {
+        return validate_matrix_homeserver(&homeserver);
+    }
+    Err(format!(
+        "no Matrix homeserver configured: pass --matrix-homeserver URL or set {MATRIX_HOMESERVER_ENV}"
+    ))
+}
 
 /// The Matrix access token: `RUSTY_TEAMS_MATRIX_TOKEN`, or `MATRIX_ACCESS_TOKEN` when the first
 /// is unset. Never a CLI flag, so it stays out of process listings and shell history.
@@ -1989,12 +2008,28 @@ mod tests {
     #[test]
     fn a_matrix_homeserver_requires_https_except_on_loopback() {
         assert_eq!(
-            validate_matrix_homeserver("https://matrix.berget.ai/").as_deref(),
-            Ok("https://matrix.berget.ai")
+            validate_matrix_homeserver("https://matrix.example.org/").as_deref(),
+            Ok("https://matrix.example.org")
         );
-        assert!(validate_matrix_homeserver("http://matrix.berget.ai").is_err());
+        assert!(validate_matrix_homeserver("http://matrix.example.org").is_err());
         assert!(validate_matrix_homeserver("http://127.0.0.1:8008").is_ok());
         assert!(validate_matrix_homeserver("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn matrix_homeserver_is_required_from_config() {
+        let previous = std::env::var(super::MATRIX_HOMESERVER_ENV).ok();
+        unsafe { std::env::remove_var(super::MATRIX_HOMESERVER_ENV); }
+        assert!(super::matrix_homeserver_from_config(None).is_err());
+        unsafe { std::env::set_var(super::MATRIX_HOMESERVER_ENV, "https://matrix.example.org"); }
+        assert_eq!(
+            super::matrix_homeserver_from_config(None).as_deref(),
+            Ok("https://matrix.example.org")
+        );
+        match previous {
+            Some(value) => unsafe { std::env::set_var(super::MATRIX_HOMESERVER_ENV, value); },
+            None => unsafe { std::env::remove_var(super::MATRIX_HOMESERVER_ENV); },
+        }
     }
 
     #[test]

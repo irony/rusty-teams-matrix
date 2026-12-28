@@ -1632,10 +1632,16 @@ impl Render for AppShell {
                         let matrix = this.state.read(cx).mode.matrix;
                         if matrix {
                             let homeserver = this.state.read(cx).matrix_homeserver.clone();
-                            let homeserver = if homeserver.is_empty() {
-                                crate::backend::MATRIX_DEFAULT_HOMESERVER.to_owned()
-                            } else {
-                                homeserver
+                            let homeserver = match crate::backend::matrix_homeserver_from_config(
+                                (!homeserver.is_empty()).then_some(homeserver.as_str()),
+                            ) {
+                                Ok(homeserver) => homeserver,
+                                Err(message) => {
+                                    this.state.update(cx, |state, cx| {
+                                        state.raise_notice(message, None, cx)
+                                    });
+                                    return;
+                                }
                             };
                             open_matrix_sign_in_dialog(this.state.clone(), homeserver, window, cx);
                             return;
