@@ -173,6 +173,55 @@ async fn snapshot_maps_to_chat_and_members_without_a_socket() {
 }
 
 #[tokio::test]
+async fn matrix_spaces_are_teams_and_their_children_are_channels() {
+    let client = client();
+    sync(
+        &client,
+        json!({
+            "next_batch": "batch-1",
+            "rooms": {
+                "join": {
+                    "!space:example": {
+                        "state": {"events": [
+                            {"type": "m.room.create", "state_key": "", "content": {"type": "m.space"}},
+                            {"type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
+                            {"type": "m.space.child", "state_key": "!general:example", "content": {"via": ["example"]}}
+                        ]},
+                        "timeline": {"events": []}
+                    },
+                    "!general:example": {
+                        "state": {"events": [
+                            {"type": "m.room.create", "state_key": "", "content": {}},
+                            {"type": "m.room.name", "state_key": "", "content": {"name": "General"}},
+                            {"type": "m.room.member", "state_key": "@me:example", "content": {"membership": "join"}},
+                            {"type": "m.room.member", "state_key": "@ada:example", "content": {"membership": "join"}},
+                            {"type": "m.room.member", "state_key": "@bob:example", "content": {"membership": "join"}}
+                        ]},
+                        "timeline": {"events": []}
+                    }
+                }
+            }
+        }),
+        true,
+    );
+    let teams = client.joined_teams().await.unwrap();
+    assert_eq!(teams.len(), 1);
+    assert_eq!(teams[0].id, "!space:example");
+    assert_eq!(teams[0].display_name, "Engineering");
+    let channels = client
+        .channels_for_teams(&["!space:example".to_owned()])
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(channels.len(), 1);
+    assert_eq!(channels[0].id, "!general:example");
+    assert_eq!(channels[0].display_name, "General");
+}
+
+#[tokio::test]
 async fn unknown_room_is_reported_as_unknown_conversation() {
     let client = client();
     assert!(matches!(

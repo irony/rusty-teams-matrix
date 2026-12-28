@@ -639,12 +639,31 @@ fn is_direct_room_snapshot(client: &MatrixClient, snapshot: &MatrixRoomSnapshot)
 }
 
 fn room_title(snapshot: &MatrixRoomSnapshot) -> String {
-    snapshot
-        .name
+    if let Some(name) = snapshot.name.clone().filter(|name| !name.trim().is_empty()) {
+        return name;
+    }
+    if let Some(alias) = snapshot
+        .canonical_alias
         .clone()
-        .or_else(|| snapshot.canonical_alias.clone())
-        .or_else(|| snapshot.topic.clone())
-        .unwrap_or_else(|| snapshot.room_id.clone())
+        .filter(|alias| !alias.trim().is_empty())
+    {
+        return alias;
+    }
+    if let Some(topic) = snapshot.topic.clone().filter(|topic| !topic.trim().is_empty()) {
+        return topic;
+    }
+    let names: Vec<String> = snapshot
+        .members
+        .values()
+        .filter(|member| member.joined())
+        .filter_map(|member| member.display_name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .collect();
+    if names.is_empty() {
+        snapshot.room_id.clone()
+    } else {
+        names.join(", ")
+    }
 }
 
 fn target_ids(target: &MessageTarget) -> Result<(&str, &str)> {
@@ -734,23 +753,46 @@ impl Remote for MatrixClient {
     }
 
     async fn joined_teams(&self) -> Result<Vec<graph::Team>> {
+        let rooms = self.rooms();
         let mut teams = Vec::new();
-        for snapshot in self.rooms().values().filter(|snapshot| snapshot.joined) {
-            if snapshot.direct || self.is_direct_room(&snapshot.room_id) {
-                continue;
+        let mut child_rooms = std::collections::BTreeSet::new();
+        for snapshot in rooms.values().filter(|snapshot| snapshot.joined) {
+            if snapshot.room_type.as_deref() == Some("m.space") {
+                for child in &snapshot.space_children {
+                    child_rooms.insert(child.clone());
+                }
             }
-            let joined_count = snapshot
-                .members
-                .values()
-                .filter(|member| member.joined())
-                .count();
-            if joined_count == 2 {
-                continue;
-            }
+        }
+        for snapshot in rooms
+            .values()
+            .filter(|snapshot| snapshot.joined)
+            .filter(|snapshot| snapshot.room_type.as_deref() == Some("m.space"))
+        {
             teams.push(graph::Team {
                 id: snapshot.room_id.clone(),
                 display_name: room_title(snapshot),
             });
+        }
+        if teams.is_empty() {
+            for snapshot in rooms
+                .values()
+                .filter(|snapshot| snapshot.joined)
+                .filter(|snapshot| !child_rooms.contains(&snapshot.room_id))
+                .filter(|snapshot| !is_direct_room_snapshot(self, snapshot))
+            {
+                let joined_count = snapshot
+                    .members
+                    .values()
+                    .filter(|member| member.joined())
+                    .count();
+                if joined_count <= 2 {
+                    continue;
+                }
+                teams.push(graph::Team {
+                    id: snapshot.room_id.clone(),
+                    display_name: room_title(snapshot),
+                });
+            }
         }
         Ok(teams)
     }
@@ -762,17 +804,34 @@ impl Remote for MatrixClient {
         let rooms = self.rooms();
         let mut listings = Vec::with_capacity(team_ids.len());
         for team_id in team_ids {
-            let channels = rooms
-                .get(team_id)
-                .filter(|snapshot| snapshot.joined)
-                .map(|snapshot| {
-                    vec![graph::Channel {
+            let channels = if let Some(space) = rooms.get(team_id)
+                && space.room_type.as_deref() == Some("m.space")
+            {
+                space
+                    .space_children
+                    .iter()
+                    .filter_map(|child_id| rooms.get(child_id))
+                    .filter(|snapshot| snapshot.joined)
+                    .filter(|snapshot| snapshot.room_type.as_deref() != Some("m.space"))
+                    .map(|snapshot| graph::Channel {
                         id: snapshot.room_id.clone(),
                         display_name: room_title(snapshot),
                         membership_type: Some("standard".to_owned()),
-                    }]
-                })
-                .unwrap_or_default();
+                    })
+                    .collect()
+            } else {
+                rooms
+                    .get(team_id)
+                    .filter(|snapshot| snapshot.joined)
+                    .map(|snapshot| {
+                        vec![graph::Channel {
+                            id: snapshot.room_id.clone(),
+                            display_name: room_title(snapshot),
+                            membership_type: Some("standard".to_owned()),
+                        }]
+                    })
+                    .unwrap_or_default()
+            };
             listings.push(Ok(channels));
         }
         Ok(listings)

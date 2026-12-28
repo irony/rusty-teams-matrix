@@ -1314,6 +1314,30 @@ fn apply_event(snapshot: &mut MatrixRoomSnapshot, event: &RoomEvent) {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
         }
+        "m.room.create" => {
+            snapshot.room_type = event
+                .content
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
+        "m.space.child" => {
+            let child = event
+                .content
+                .get("via")
+                .and_then(Value::as_array)
+                .and_then(|via| via.first())
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_default();
+            if let Some(child_id) = event.state_key.as_deref() {
+                if child.is_empty() {
+                    snapshot.space_children.remove(child_id);
+                } else {
+                    snapshot.space_children.insert(child_id.to_owned());
+                }
+            }
+        }
         "m.room.member" => {
             if let Some(user_id) = event.state_key.as_deref() {
                 let member: MatrixMember =

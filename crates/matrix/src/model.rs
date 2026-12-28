@@ -3,7 +3,7 @@
 //! Only the fields the client reads are modelled; everything else in an answer is
 //! ignored by `serde` so newer homeservers do not break older clients.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -263,6 +263,10 @@ pub struct MatrixRoomSnapshot {
     /// The latest Matrix `/sync` batch token observed for this room.
     pub sync_batch: Option<String>,
     pub last_event_id: Option<String>,
+    /// `m.room.create.room_type`; `m.space` marks a Matrix Space container.
+    pub room_type: Option<String>,
+    /// Child room ids from the latest `m.space.child` state events.
+    pub space_children: BTreeSet<String>,
     /// Whether a sync or `createRoom` told the client this room is a direct chat.
     pub direct: bool,
     pub joined: bool,
