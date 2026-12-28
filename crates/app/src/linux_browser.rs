@@ -638,6 +638,32 @@ impl crate::browser_control::BrowserControl for BrowserHost {
     fn open_login_window(&self, force: bool) {
         self.request_login_window(force);
     }
+
+    fn open_url_window(&self, url: &str) -> bool {
+        let account = self.0.account.clone();
+        let context = self.0.context;
+        let url = url.to_owned();
+        app_base::runtime::handle().spawn(async move {
+            let Some(config) = account_browser_config(&account, context) else {
+                return;
+            };
+            let name = match config.engine {
+                browser::Engine::Chromium => "rusty-teams-matrix-chrome",
+                browser::Engine::Firefox => "rusty-teams-matrix-firefox",
+            };
+            let config = config.with_profile_name(&account.scoped(name));
+            let browser = match config.engine {
+                browser::Engine::Chromium => browser::Browser::new(config),
+                browser::Engine::Firefox => {
+                    browser::Browser::with_apps(config, &browser::PERSONAL_APPS)
+                }
+            };
+            if let Err(error) = browser.login_window_at(vec![url]).await {
+                log::warn!("Matrix login window failed: {error}");
+            }
+        });
+        true
+    }
 }
 
 /// Whose sign-in the Teams start URLs name: the account the app is signed in as. Until the first

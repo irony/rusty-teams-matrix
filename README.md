@@ -331,7 +331,7 @@ Use `--matrix-homeserver <URL>` to select another homeserver. The default is `ht
 
 The app signs in through MAS using OAuth 2.0 Authorization Code + PKCE. Use the **Sign in** action to start the flow in your browser and complete the login at `matrix-account.berget.ai`. The browser returns to a loopback callback, the app exchanges the code for a short-lived Matrix access token and a refresh token, and stores both in the OS keyring. The token is never written to the SQLite cache, logs, or command-line arguments.
 
-The native OAuth client is registered for the loopback redirect `http://127.0.0.1:8765/callback`. If that port is busy, close the other process and retry.
+For each sign-in the app registers a native public OAuth client with MAS and binds a fresh loopback callback at `http://127.0.0.1:<port>/callback`. This avoids collisions with another app on a fixed port.
 
 For scripted runs, `RUSTY_TEAMS_MATRIX_TOKEN` and `MATRIX_ACCESS_TOKEN` can still provide a Matrix access token. This is a compatibility path; the interactive MAS login is the intended flow.
 
@@ -339,8 +339,9 @@ For scripted runs, `RUSTY_TEAMS_MATRIX_TOKEN` and `MATRIX_ACCESS_TOKEN` can stil
 
 Implemented in the Matrix backend:
 
-- Joined rooms as chats, recent history, older history and cached messages
-- Sending, editing and deleting messages
+- Direct and two-person rooms as chats, group rooms as Teams-style channels
+- Recent history, older history and cached messages
+- Sending, editing and deleting messages, including channel posts and thread replies
 - Reactions, typing notifications and read receipts
 - Live room and message updates via Matrix sync
 - MAS OAuth login with PKCE and keyring-backed access/refresh tokens
@@ -351,7 +352,7 @@ Not yet implemented:
 - End-to-end encryption and device verification
 - Room creation, invites, leaving rooms and member administration
 - File and image upload in the Matrix path
-- Matrix threads and spaces
+- Matrix spaces and full thread navigation
 - Calls, calendar, presence, activity feed and agents in the Matrix path
 
 The Matrix backend is exposed as a separate crate (`crates/matrix`), behind the existing sync engine's `Remote` abstraction. It is a compile-time backend, not a dynamically loaded plugin. Contributions are welcome; use synthetic fixtures and **never** commit real account data, tokens or screenshots from a real Matrix account.

@@ -536,25 +536,6 @@ impl AppShell {
         let conversation = cx.new(|cx| ConversationView::new(state.clone(), window, cx));
         let subscription =
             cx.subscribe_in(&state, window, |this, _, event: &AppEvent, window, cx| {
-                if matches!(event, AppEvent::Status) {
-                    let state_ref = this.state.read(cx);
-                    if state_ref.mode.matrix
-                        && state_ref.connection == crate::backend::ConnectionState::LoginRequired
-                        && !state_ref.matrix_sign_in_submitting
-                    {
-                        let homeserver = if state_ref.matrix_homeserver.is_empty() {
-                            crate::backend::MATRIX_DEFAULT_HOMESERVER.to_owned()
-                        } else {
-                            state_ref.matrix_homeserver.clone()
-                        };
-                        let has_active = window.has_active_dialog(cx);
-                        if !has_active {
-                            let state = this.state.clone();
-                            state.update(cx, |state, cx| state.begin_matrix_sign_in(homeserver.clone(), cx));
-                            open_matrix_sign_in_dialog(state, homeserver, window, cx);
-                        }
-                    }
-                }
                 if matches!(event, AppEvent::Sidebar | AppEvent::Status) {
                     this.apply_open_target(cx);
                 }

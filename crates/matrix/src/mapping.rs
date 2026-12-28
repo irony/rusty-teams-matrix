@@ -74,16 +74,22 @@ impl RelatesTo {
             .and_then(|value| value.get("key"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let reply_to = relates
-            .and_then(|value| value.get("m.in_reply_to"))
-            .and_then(|reply| reply.get("event_id"))
-            .and_then(Value::as_str)
-            .or_else(|| {
-                content
-                    .pointer("/m.relates_to/m.in_reply_to/event_id")
-                    .and_then(Value::as_str)
-            })
+        let thread_root = (rel_type.as_deref() == Some("m.thread"))
+            .then_some(event_id.as_deref())
+            .flatten()
             .map(str::to_owned);
+        let reply_to = thread_root.clone().or_else(|| {
+            relates
+                .and_then(|value| value.get("m.in_reply_to"))
+                .and_then(|reply| reply.get("event_id"))
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    content
+                        .pointer("/m.relates_to/m.in_reply_to/event_id")
+                        .and_then(Value::as_str)
+                })
+                .map(str::to_owned)
+        });
         RelatesTo {
             rel_type,
             event_id,

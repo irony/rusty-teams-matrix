@@ -11,4 +11,11 @@ pub trait BrowserControl: Send + Sync {
 
     /// Shows the Microsoft sign-in window. `force` may open it again after the user closed it.
     fn open_login_window(&self, force: bool);
+
+    /// Shows an OAuth authorization URL in the app-managed browser window when the platform
+    /// has one. Returns false when no managed window is available (the caller opens the URL
+    /// with the system browser instead).
+    fn open_url_window(&self, _url: &str) -> bool {
+        false
+    }
 }

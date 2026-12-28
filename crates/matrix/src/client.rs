@@ -183,7 +183,7 @@ type TransactionIdFactory = dyn Fn(u64) -> String + Send + Sync;
 
 #[derive(Clone)]
 pub struct MatrixClient {
-    config: MatrixConfig,
+    config: Arc<RwLock<MatrixConfig>>,
     http: reqwest::Client,
     since: Arc<Mutex<Option<String>>>,
     rooms: Arc<RwLock<BTreeMap<String, MatrixRoomSnapshot>>>,
@@ -197,7 +197,13 @@ impl std::fmt::Debug for MatrixClient {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("MatrixClient")
-            .field("config", &self.config)
+            .field(
+                "config",
+                &*self
+                    .config
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -222,7 +228,7 @@ impl MatrixClient {
     /// synthetic homeserver and by callers that share one connection pool.
     pub fn with_http(config: MatrixConfig, http: reqwest::Client) -> MatrixClient {
         MatrixClient {
-            config,
+            config: Arc::new(RwLock::new(config)),
             http,
             since: Arc::new(Mutex::new(None)),
             rooms: Arc::new(RwLock::new(BTreeMap::new())),
@@ -243,12 +249,31 @@ impl MatrixClient {
         self
     }
 
-    pub fn config(&self) -> &MatrixConfig {
-        &self.config
+    pub fn config(&self) -> MatrixConfig {
+        self.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
-    pub fn homeserver(&self) -> &str {
-        self.config.homeserver.trim_end_matches('/')
+    pub fn update_tokens(&self, access_token: impl Into<String>, refresh_token: Option<String>) {
+        let mut config = self
+            .config
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        config.access_token = access_token.into();
+        if refresh_token.is_some() {
+            config.refresh_token = refresh_token;
+        }
+    }
+
+    pub fn homeserver(&self) -> String {
+        self.config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .homeserver
+            .trim_end_matches('/')
+            .to_owned()
     }
 
     /// The `since` token kept between syncs, if any.
@@ -300,7 +325,7 @@ impl MatrixClient {
         path_and_query: &str,
         body: Option<Value>,
     ) -> Result<Value, MatrixError> {
-        let url = format!("{}{path_and_query}", self.homeserver());
+        let url = format!("{}{path_and_query}", &self.homeserver());
         let request = self.authorized_request(method, &url, body);
         let response = request
             .send()
@@ -336,10 +361,13 @@ impl MatrixClient {
         url: &str,
         body: Option<Value>,
     ) -> reqwest::RequestBuilder {
-        let request = self
-            .http
-            .request(method, url)
-            .bearer_auth(&self.config.access_token);
+        let request = self.http.request(method, url).bearer_auth(
+            &self
+                .config
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .access_token,
+        );
         match body {
             Some(body) => request.json(&body),
             None => request,
@@ -350,10 +378,16 @@ impl MatrixClient {
     /// refused so a hostile URL never receives the account's bearer token.
     async fn get_bytes(&self, absolute_url: &str) -> Result<DownloadedMedia, MatrixError> {
         self.ensure_homeserver_url(absolute_url)?;
+        let access_token = self
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .access_token
+            .clone();
         let response = self
             .http
             .get(absolute_url)
-            .bearer_auth(&self.config.access_token)
+            .bearer_auth(access_token)
             .send()
             .await
             .map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
@@ -379,7 +413,11 @@ impl MatrixClient {
     }
 
     fn ensure_homeserver_url(&self, absolute_url: &str) -> Result<(), MatrixError> {
-        let allowed = self.config.homeserver_url()?;
+        let allowed = self
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .homeserver_url()?;
         let candidate = Url::parse(absolute_url)
             .map_err(|_| MatrixError::config("the media url is not a valid url"))?;
         let same_origin = candidate.scheme() == allowed.scheme()
@@ -531,8 +569,35 @@ impl MatrixClient {
         })
     }
 
+    fn existing_direct_room(&self, user_id: &str) -> Option<String> {
+        let my_user_id = self.my_user_id()?;
+        let rooms = self.rooms();
+        rooms
+            .values()
+            .filter(|snapshot| snapshot.joined)
+            .find(|snapshot| {
+                let direct = snapshot.direct || self.is_direct_room(&snapshot.room_id);
+                let joined: Vec<&str> = snapshot
+                    .members
+                    .iter()
+                    .filter(|(_, member)| member.joined())
+                    .map(|(id, _)| id.as_str())
+                    .collect();
+                direct
+                    && joined.len() == 2
+                    && joined.contains(&my_user_id.as_str())
+                    && joined.contains(&user_id)
+            })
+            .map(|snapshot| snapshot.room_id.clone())
+    }
+
     /// `POST /createRoom`: a one-to-one room with `user_id` invited, marked `is_direct`.
+    /// Existing one-to-one rooms from `m.direct` or with exactly the same two members are
+    /// reused instead of creating a duplicate room on every send.
     pub async fn create_direct_room(&self, user_id: &str) -> Result<String, MatrixError> {
+        if let Some(existing) = self.existing_direct_room(user_id) {
+            return Ok(existing);
+        }
         let body = json!({
             "preset": "trusted_private_chat",
             "is_direct": true,
@@ -621,15 +686,17 @@ impl MatrixClient {
         code: &str,
         code_verifier: &str,
     ) -> Result<OAuthTokenResponse, MatrixError> {
-        let body = json!({
-            "grant_type": "authorization_code",
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "code": code,
-            "code_verifier": code_verifier,
-        });
-        self.send_json_to(Method::POST, &metadata.token_endpoint, Some(body))
-            .await.and_then(|value| serde_json::from_value(value).map_err(|error| MatrixError::decode(error.to_string())))
+        self.send_oauth_form(
+            &metadata.token_endpoint,
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", client_id),
+                ("redirect_uri", redirect_uri),
+                ("code", code),
+                ("code_verifier", code_verifier),
+            ],
+        )
+        .await
     }
 
     /// `POST /oauth2/token` with `grant_type=refresh_token`.
@@ -639,13 +706,43 @@ impl MatrixClient {
         client_id: &str,
         refresh_token: &str,
     ) -> Result<OAuthTokenResponse, MatrixError> {
-        let body = json!({
-            "grant_type": "refresh_token",
-            "client_id": client_id,
-            "refresh_token": refresh_token,
-        });
-        self.send_json_to(Method::POST, &metadata.token_endpoint, Some(body))
-            .await.and_then(|value| serde_json::from_value(value).map_err(|error| MatrixError::decode(error.to_string())))
+        self.send_oauth_form(
+            &metadata.token_endpoint,
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", client_id),
+                ("refresh_token", refresh_token),
+            ],
+        )
+        .await
+    }
+
+    async fn send_oauth_form(
+        &self,
+        absolute_url: &str,
+        form: &[(&str, &str)],
+    ) -> Result<OAuthTokenResponse, MatrixError> {
+        let url =
+            Url::parse(absolute_url).map_err(|_| MatrixError::config("invalid OAuth endpoint"))?;
+        if url.scheme() != "https" && !matches!(url.host_str(), Some("127.0.0.1" | "localhost")) {
+            return Err(MatrixError::config("OAuth endpoint must use https"));
+        }
+        let response = self
+            .http
+            .post(absolute_url)
+            .form(form)
+            .send()
+            .await
+            .map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
+        let status = response.status();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
+        if !status.is_success() {
+            return Err(api_error(status, &bytes));
+        }
+        serde_json::from_slice(&bytes).map_err(|error| MatrixError::decode(error.to_string()))
     }
 
     /// `POST /oauth2/registration`: registers a native public client with PKCE support.
@@ -655,7 +752,9 @@ impl MatrixClient {
         redirect_uri: &str,
     ) -> Result<ClientRegistrationResponse, MatrixError> {
         let Some(endpoint) = metadata.registration_endpoint.as_deref() else {
-            return Err(MatrixError::Unsupported("OAuth dynamic client registration"));
+            return Err(MatrixError::Unsupported(
+                "OAuth dynamic client registration",
+            ));
         };
         let body = json!({
             "application_type": "native",
@@ -666,8 +765,12 @@ impl MatrixClient {
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
         });
-        self.send_json_to(Method::POST, endpoint, Some(body)).await
-            .and_then(|value| serde_json::from_value(value).map_err(|error| MatrixError::decode(error.to_string())))
+        self.send_json_to(Method::POST, endpoint, Some(body))
+            .await
+            .and_then(|value| {
+                serde_json::from_value(value)
+                    .map_err(|error| MatrixError::decode(error.to_string()))
+            })
     }
 
     /// Builds the MAS Authorization Code URL with PKCE S256.
@@ -688,9 +791,7 @@ impl MatrixClient {
             query.append_pair("response_type", "code");
             query.append_pair(
                 "scope",
-                &format!(
-                    "openid urn:matrix:client:api:* urn:matrix:client:device:{device_id}"
-                ),
+                &format!("openid urn:matrix:client:api:* urn:matrix:client:device:{device_id}"),
             );
             query.append_pair("state", state);
             query.append_pair("code_challenge", code_challenge);
@@ -705,15 +806,23 @@ impl MatrixClient {
         absolute_url: &str,
         body: Option<Value>,
     ) -> Result<Value, MatrixError> {
-        let url = Url::parse(absolute_url)
-            .map_err(|_| MatrixError::config("invalid OAuth endpoint"))?;
+        let url =
+            Url::parse(absolute_url).map_err(|_| MatrixError::config("invalid OAuth endpoint"))?;
         if url.scheme() != "https" && !matches!(url.host_str(), Some("127.0.0.1" | "localhost")) {
             return Err(MatrixError::config("OAuth endpoint must use https"));
         }
-        let response = self.http.request(method, absolute_url).json(&body.unwrap_or(Value::Null))
-            .send().await.map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
+        let response = self
+            .http
+            .request(method, absolute_url)
+            .json(&body.unwrap_or(Value::Null))
+            .send()
+            .await
+            .map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
         let status = response.status();
-        let bytes = response.bytes().await.map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
         if !status.is_success() {
             return Err(api_error(status, &bytes));
         }
@@ -733,12 +842,8 @@ impl MatrixClient {
         if let Some(name) = initial_device_display_name {
             body["initial_device_display_name"] = json!(name);
         }
-        self.send_deserialized(
-            Method::POST,
-            "/_matrix/client/v3/login",
-            Some(body),
-        )
-        .await
+        self.send_deserialized(Method::POST, "/_matrix/client/v3/login", Some(body))
+            .await
     }
 
     /// Builds the URL for an SSO login callback on the homeserver.
@@ -748,7 +853,11 @@ impl MatrixClient {
         idp: Option<&str>,
         initial_device_display_name: Option<&str>,
     ) -> Result<String, MatrixError> {
-        let base = self.config.homeserver_url()?;
+        let base = self
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .homeserver_url()?;
         let mut url = base;
         url.set_path("/_matrix/client/v3/login/sso/redirect");
         {
@@ -851,18 +960,39 @@ impl MatrixClient {
         html: &str,
         plain: &str,
     ) -> Result<String, MatrixError> {
+        self.send_message_event(room_id, html, plain, None, None)
+            .await
+    }
+
+    /// Sends a message with optional `m.relates_to` content. A thread reply carries the
+    /// Matrix `m.thread` relation and a team thread root; a plain `m.in_reply_to` fallback is
+    /// used when the conversation is not represented as a thread.
+    pub async fn send_message_event(
+        &self,
+        room_id: &str,
+        html: &str,
+        plain: &str,
+        relates_to: Option<Value>,
+        subject: Option<&str>,
+    ) -> Result<String, MatrixError> {
         let transaction = self.next_transaction_id();
         let path = format!(
             "/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
             encode_path_segment(room_id),
             encode_path_segment(&transaction)
         );
-        let body = json!({
+        let mut body = json!({
             "msgtype": "m.text",
             "body": plain,
             "format": "org.matrix.custom.html",
             "formatted_body": html,
         });
+        if let Some(subject) = subject.filter(|subject| !subject.trim().is_empty()) {
+            body["subject"] = json!(subject.trim());
+        }
+        if let Some(relates_to) = relates_to {
+            body["m.relates_to"] = relates_to;
+        }
         let answer: SendResponse = self
             .send_deserialized(Method::PUT, &path, Some(body))
             .await?;
@@ -1113,7 +1243,7 @@ impl MatrixClient {
     /// host is refused rather than sent the account's bearer token.
     pub async fn download_media(&self, url: &str) -> Result<DownloadedMedia, MatrixError> {
         if url.starts_with("mxc://") {
-            let absolute = crate::media::download_url_for_mxc(self.homeserver(), url)?;
+            let absolute = crate::media::download_url_for_mxc(&self.homeserver(), url)?;
             return self.get_bytes(&absolute).await;
         }
         if url.starts_with("https://") || url.starts_with("http://") {
@@ -1125,7 +1255,7 @@ impl MatrixClient {
     /// The download endpoint for a `mxc://` URI, or the same-homeserver URL as sent.
     pub fn media_url(&self, value: &str) -> Result<String, MatrixError> {
         if value.starts_with("mxc://") {
-            crate::media::download_url_for_mxc(self.homeserver(), value)
+            crate::media::download_url_for_mxc(&self.homeserver(), value)
         } else if value.starts_with("https://") || value.starts_with("http://") {
             self.ensure_homeserver_url(value)?;
             Ok(value.to_owned())

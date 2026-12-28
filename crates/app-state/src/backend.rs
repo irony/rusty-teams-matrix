@@ -505,8 +505,17 @@ pub fn start_matrix(
     client: Arc<MatrixClient>,
     image_dir: Option<std::path::PathBuf>,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
+    start_matrix_with_account(store, client, image_dir, None)
+}
+
+pub fn start_matrix_with_account(
+    store: Arc<Store>,
+    client: Arc<MatrixClient>,
+    image_dir: Option<std::path::PathBuf>,
+    account: Option<Account>,
+) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
-    crate::runtime::handle().spawn(supervise_matrix(store, client, image_dir, sender));
+    crate::runtime::handle().spawn(supervise_matrix(store, client, image_dir, account, sender));
     receiver
 }
 
@@ -543,7 +552,21 @@ pub async fn load_saved_matrix_client(
     let client = crate::matrix_auth::client_for_session(&session)
         .map(Arc::new)
         .map_err(|error| ConnectionState::Failed(error.to_string()))?;
-    validate_matrix_session(client).await
+    match validate_matrix_session(client).await {
+        Ok(client) => Ok(client),
+        Err(ConnectionState::LoginRequired) if session.refresh_token.is_some() => {
+            match crate::matrix_auth::refresh_session(account, &session).await {
+                Ok(refreshed) => {
+                    let client = crate::matrix_auth::client_for_session(&refreshed)
+                        .map(Arc::new)
+                        .map_err(|error| ConnectionState::Failed(error.to_string()))?;
+                    validate_matrix_session(client).await
+                }
+                Err(error) => Err(ConnectionState::LoginRequired),
+            }
+        }
+        Err(state) => Err(state),
+    }
 }
 
 /// Starts the Matrix backend from a stored matrix session. The token has already been
@@ -555,6 +578,21 @@ pub fn start_matrix_session(
 ) -> Result<mpsc::UnboundedReceiver<BackendEvent>, String> {
     let client = crate::matrix_auth::client_for_session(&session).map_err(|e| e.to_string())?;
     Ok(start_matrix(store, Arc::new(client), image_dir))
+}
+
+pub fn start_matrix_session_for(
+    account: Account,
+    store: Arc<Store>,
+    session: crate::matrix_auth::MatrixSession,
+    image_dir: Option<std::path::PathBuf>,
+) -> Result<mpsc::UnboundedReceiver<BackendEvent>, String> {
+    let client = crate::matrix_auth::client_for_session(&session).map_err(|e| e.to_string())?;
+    Ok(start_matrix_with_account(
+        store,
+        Arc::new(client),
+        image_dir,
+        Some(account),
+    ))
 }
 
 /// Builds the engine the UI sees, on the shared `client`. Matrix has no Teams chat folders, so
@@ -582,12 +620,13 @@ async fn supervise_matrix(
     store: Arc<Store>,
     client: Arc<MatrixClient>,
     image_dir: Option<std::path::PathBuf>,
+    account: Option<Account>,
     events: EventSender,
 ) {
     let engine = build_matrix_engine(store.clone(), client.clone(), image_dir);
     let _ = events.send(BackendEvent::Engine(engine.clone()));
     let forward = tokio::spawn(forward_core_events(engine.clone(), events.clone()));
-    matrix_sync_loop(&store, &client, engine, events).await;
+    matrix_sync_loop(&client, engine, account, events).await;
     forward.abort();
 }
 
@@ -597,9 +636,9 @@ async fn supervise_matrix(
 /// waiting for a periodic refresh. The chat list is refreshed once per round so unread marks,
 /// renames and new rooms follow.
 async fn matrix_sync_loop(
-    _store: &Arc<Store>,
     client: &Arc<MatrixClient>,
     engine: Arc<Engine>,
+    account: Option<Account>,
     events: EventSender,
 ) {
     let mut failures: u32 = 0;
@@ -646,6 +685,14 @@ async fn matrix_sync_loop(
             Err(error) => {
                 let state = classify_matrix_error(&error);
                 let login = matches!(state, ConnectionState::LoginRequired);
+                if login
+                    && let Some(account) = account.as_ref()
+                    && refresh_matrix_tokens(client, account).await
+                {
+                    crate::diagnostics::record("matrix: access token refreshed after 401");
+                    failures = 0;
+                    continue;
+                }
                 crate::diagnostics::record(format!("matrix: sync failed (try {failures}): {error}"));
                 let _ = events.send(BackendEvent::Live(if login {
                     LiveState::Failed
@@ -667,6 +714,31 @@ async fn matrix_sync_loop(
             }
         }
     }
+}
+
+/// Refreshes the access token after a Matrix 401 and updates the shared client + keyring.
+/// The client is shared with the engine, so requests started after this call use the new token.
+async fn refresh_matrix_tokens(client: &Arc<MatrixClient>, account: &Account) -> bool {
+    let homeserver = client.homeserver();
+    let session = match crate::matrix_auth::load_session(account, &homeserver).await {
+        Ok(session) => session,
+        Err(error) => {
+            crate::diagnostics::record(format!("matrix: token refresh skipped: {error}"));
+            return false;
+        }
+    };
+    let refreshed = match crate::matrix_auth::refresh_session(account, &session).await {
+        Ok(refreshed) => refreshed,
+        Err(error) => {
+            crate::diagnostics::record(format!("matrix: token refresh failed: {error}"));
+            return false;
+        }
+    };
+    client.update_tokens(
+        refreshed.access_token.clone(),
+        refreshed.refresh_token.clone(),
+    );
+    true
 }
 
 fn matrix_retry(failures: u32) -> Duration {
@@ -1849,8 +1921,8 @@ fn request_count_line(counts: &[(&str, u64)], minutes: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectionState, classify_core_error, classify_matrix_error,
-        classify_matrix_backend_error, matrix_error_requires_login, validate_matrix_homeserver,
+        ConnectionState, classify_core_error, classify_matrix_backend_error, classify_matrix_error,
+        matrix_error_requires_login, validate_matrix_homeserver,
     };
     use matrix::MatrixError;
 
@@ -1892,7 +1964,10 @@ mod tests {
             ConnectionState::Failed(message) if message.contains("bad url")
         ));
         // No token ever appears in the classified text.
-        assert!(!format!("{:?}", classify_matrix_error(&MatrixError::transport("x"))).contains("Bearer"));
+        assert!(
+            !format!("{:?}", classify_matrix_error(&MatrixError::transport("x")))
+                .contains("Bearer")
+        );
     }
 
     #[test]
@@ -1900,7 +1975,10 @@ mod tests {
         let core = teams_core::Error::Backend("matrix M_UNKNOWN_TOKEN: invalid token".to_owned());
         assert_eq!(classify_core_error(&core), ConnectionState::LoginRequired);
         let core = teams_core::Error::Backend("matrix: connection refused".to_owned());
-        assert!(matches!(classify_core_error(&core), ConnectionState::Failed(_)));
+        assert!(matches!(
+            classify_core_error(&core),
+            ConnectionState::Failed(_)
+        ));
         // A Teams backend error is not treated as Matrix.
         assert_eq!(
             classify_matrix_backend_error("matrix M_UNKNOWN_TOKEN: x"),

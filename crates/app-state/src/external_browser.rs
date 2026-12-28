@@ -215,3 +215,21 @@ mod tests {
         assert_eq!(ExternalBrowser::System.id(), SYSTEM_VALUE);
     }
 }
+
+/// Opens an external OAuth authorization URL in the user's browser without requiring the
+/// GPUI window/global state. Used by the Matrix sign-in task before it waits on the loopback
+/// callback.
+#[cfg(target_os = "macos")]
+pub fn open_url_in_background(url: &str) {
+    let _ = Command::new("open").arg(url).spawn();
+}
+
+#[cfg(target_os = "windows")]
+pub fn open_url_in_background(url: &str) {
+    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+}
+
+#[cfg(target_os = "linux")]
+pub fn open_url_in_background(url: &str) {
+    let _ = Command::new("xdg-open").arg(url).spawn();
+}

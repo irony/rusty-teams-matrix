@@ -249,6 +249,16 @@ impl AccountSession {
             .clone()
             .unwrap_or_else(|| backend::MATRIX_DEFAULT_HOMESERVER.to_owned());
         let (ui_events, receiver) = mpsc::unbounded_channel();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.browser = Some(crate::linux_browser::BrowserHost::new(
+                self.account.clone(),
+                self.context,
+                ui_events.clone(),
+                Vec::new(),
+                false,
+            ));
+        }
         if backend::matrix_access_token().is_some() {
             // Explicit environment token wins over the saved session for scripted/demo use.
             let account = self.account.clone();
@@ -284,7 +294,12 @@ impl AccountSession {
         app_base::runtime::handle().spawn(async move {
             match crate::backend::load_saved_matrix_client(&account, &homeserver).await {
                 Ok(client) => {
-                    let mut backend_events = backend::start_matrix(store, client, image_dir);
+                    let mut backend_events = backend::start_matrix_with_account(
+                        store,
+                        client,
+                        image_dir,
+                        Some(account.clone()),
+                    );
                     while let Some(event) = backend_events.recv().await {
                         if sender.send(event).is_err() {
                             break;

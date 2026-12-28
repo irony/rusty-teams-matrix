@@ -77,7 +77,8 @@ async fn sync_maps_rooms_to_chats_with_members_and_preview() {
 
     let page = client.chats_page(50).await.unwrap();
     assert!(page.next_link.is_none());
-    assert_eq!(page.items.len(), 3);
+    // Direct and two-person rooms stay chats; larger group rooms become channels.
+    assert_eq!(page.items.len(), 1);
     let one = page
         .items
         .iter()
@@ -96,22 +97,21 @@ async fn sync_maps_rooms_to_chats_with_members_and_preview() {
         Some("Ada Example")
     );
 
-    let group = page
-        .items
-        .iter()
-        .find(|chat| chat.id == "!group:example")
+    let teams = client.joined_teams().await.unwrap();
+    assert!(teams.iter().any(|team| team.id == "!group:example"));
+    let channels = client
+        .channels_for_teams(&["!group:example".to_owned()])
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
         .unwrap();
+    assert_eq!(channels[0].display_name, "Team room");
+    // Three joined members and no m.direct: a group room, not one-to-one.
+    let group = client.chat("!group:example").await.unwrap();
     assert_eq!(group.chat_type, "group");
-    assert_eq!(group.topic.as_deref(), Some("Team room"));
     assert_eq!(group.members.len(), 3);
-
-    // Three joined members and no m.direct: a group chat, not one-to-one.
-    let direct = page
-        .items
-        .iter()
-        .find(|chat| chat.id == "!direct:example")
-        .unwrap();
-    assert_eq!(direct.chat_type, "group");
 }
 
 #[tokio::test]
@@ -186,18 +186,19 @@ async fn unknown_room_is_reported_as_unknown_conversation() {
 }
 
 #[tokio::test]
-async fn joined_teams_and_channels_are_empty_for_the_matrix_backend() {
+async fn group_rooms_are_exposed_as_teams_with_their_channel() {
     let client = client();
-    assert!(client.joined_teams().await.unwrap().is_empty());
-    assert!(
-        client
-            .channels_for_teams(&["t".to_owned()])
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(client.chat_states().await.unwrap().is_empty());
-    assert_eq!(client.my_tenant_id().await.unwrap(), "matrix.example");
+    sync(&client, two_rooms_sync(), true);
+    let teams = client.joined_teams().await.unwrap();
+    assert!(teams.iter().any(|team| team.id == "!group:example"));
+    let list = client
+        .channels_for_teams(&["!group:example".to_owned()])
+        .await
+        .unwrap();
+    let channels = list.into_iter().next().unwrap().unwrap();
+    assert_eq!(channels.len(), 1);
+    assert_eq!(channels[0].id, "!group:example");
+    assert_eq!(channels[0].display_name, "Team room");
 }
 
 #[tokio::test]

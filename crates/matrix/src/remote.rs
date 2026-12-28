@@ -6,13 +6,14 @@
 //! `/rooms/{roomId}/messages` behind opaque cursors.
 
 use async_trait::async_trait;
+use base64::Engine as _;
 use chatsvc::ConversationRef;
 use chrono::{DateTime, Utc};
 use graph::{
     Attachment, Body, Chat, ChatViewpoint, Identity, Member, Message, MessageExtras, MessageTarget,
     OutgoingMention, Photo, Reaction, Sender, User,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use teams_core::{ChatsPage, Error, Remote, RemotePage, Result};
 
 use crate::client::{MatrixClient, UserDirectoryResult};
@@ -48,6 +49,19 @@ pub fn into_core_error(error: MatrixError) -> Error {
             Error::Backend("matrix: no own matching reaction to remove".to_owned())
         }
     }
+}
+
+fn decode_cursor_room(cursor: &str) -> Result<String> {
+    let encoded = cursor.strip_prefix("mx1:").ok_or(Error::StaleOlderLink)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|_| Error::StaleOlderLink)?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::StaleOlderLink)?;
+    value
+        .get("r")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or(Error::StaleOlderLink)
 }
 
 fn core<T>(result: std::result::Result<T, MatrixError>) -> Result<T> {
@@ -126,7 +140,7 @@ impl MatrixClient {
         let avatar_url = snapshot
             .avatar_mxc
             .as_deref()
-            .map(|media| media_display_url(media, self.homeserver()));
+            .map(|media| media_display_url(media, &self.homeserver()));
         // Teams names a chat by its topic; Matrix has a room name and a room topic. Use the
         // name, then the canonical alias, then the topic, so a room with only a description
         // still shows a title.
@@ -151,6 +165,62 @@ impl MatrixClient {
             picture_url: avatar_url.clone(),
             picture_known: snapshot.avatar_mxc.is_some(),
         }
+    }
+
+    async fn send_channel_event(
+        &self,
+        room_id: &str,
+        html: &str,
+        subject: Option<&str>,
+        mentions: &[OutgoingMention],
+        extras: &MessageExtras,
+        root_id: Option<&str>,
+    ) -> Result<Message> {
+        if !extras.images.is_empty() || !extras.files.is_empty() {
+            return Err(Error::Unsupported("matrix channel attachments"));
+        }
+        let html = mentions_html(html, mentions);
+        let plain = html_to_plain(&html);
+        let relates_to = root_id.map(|root_id| {
+            json!({
+                "rel_type": "m.thread",
+                "event_id": root_id,
+                "m.in_reply_to": { "event_id": root_id },
+                "is_falling_back": true,
+            })
+        });
+        let event_id = core(
+            self.send_message_event(room_id, &html, &plain, relates_to, subject)
+                .await,
+        )?;
+        let now = Utc::now();
+        let my_user_id = self.ensure_my_user_id().await?;
+        let snapshot = self
+            .room(room_id)
+            .unwrap_or_else(|| empty_snapshot(room_id));
+        let sender_name = display_name_of(&snapshot, &my_user_id).map(str::to_owned);
+        Ok(Message {
+            id: event_id,
+            message_type: Some("message".to_owned()),
+            created_date_time: Some(now),
+            last_modified_date_time: None,
+            last_edited_date_time: None,
+            deleted_date_time: None,
+            is_deleted: Some(false),
+            reply_to_id: root_id.map(str::to_owned),
+            subject: subject.map(str::to_owned),
+            importance: extras.importance.map(str::to_owned),
+            from: Some(sender_for(&my_user_id, sender_name.as_deref())),
+            body: Some(Body {
+                content_type: "html".to_owned(),
+                content: Some(html),
+            }),
+            event_detail: None,
+            attachments: Vec::new(),
+            reactions: Vec::new(),
+            mentions: Vec::new(),
+            replies: Vec::new(),
+        })
     }
 
     fn message_from_event(
@@ -179,7 +249,7 @@ impl MatrixClient {
             snapshot,
             message,
             self.my_user_id().as_deref().unwrap_or_default(),
-            self.homeserver(),
+            &self.homeserver(),
         )
     }
 
@@ -250,7 +320,7 @@ impl MatrixClient {
                     snapshot.as_ref().unwrap_or(&empty_snapshot(chat_id)),
                     message,
                     self.my_user_id().as_deref().unwrap_or_default(),
-                    self.homeserver(),
+                    &self.homeserver(),
                 )
             })
             .collect();
@@ -267,7 +337,6 @@ impl MatrixClient {
         })
     }
 }
-
 
 /// Turns the delta delivered by Matrix `/sync` into the remote page `fetch_newer` expects.
 ///
@@ -310,7 +379,7 @@ async fn chat_messages_from_sync(
                 &snapshot,
                 message,
                 client.my_user_id().as_deref().unwrap_or_default(),
-                client.homeserver(),
+                &client.homeserver(),
             )
         })
         .collect();
@@ -526,6 +595,72 @@ fn media_display_url(value: &str, homeserver: &str) -> String {
     }
 }
 
+fn mentions_html(html: &str, mentions: &[OutgoingMention]) -> String {
+    let mut html = html.to_owned();
+    for mention in mentions {
+        let Some(user_id) = mention_user_id(mention) else {
+            continue;
+        };
+        let tag = format!("<at id=\"{}\">", mention.id);
+        let link = format!(
+            "<a href=\"https://matrix.to/#/{}\">{}</a>",
+            escape_html(&user_id),
+            escape_html(&mention.text)
+        );
+        let closing = "</at>";
+        if let Some(start) = html.find(&tag) {
+            let after = start + tag.len();
+            if let Some(end) = html[after..].find(closing) {
+                let body_end = after + end;
+                html.replace_range(start..body_end + closing.len(), &link);
+            }
+        }
+    }
+    html
+}
+
+fn mention_user_id(mention: &OutgoingMention) -> Option<&str> {
+    match &mention.target {
+        graph::MentionTarget::User { user_id } => Some(user_id.as_str()),
+        _ => None,
+    }
+}
+
+fn is_direct_room_snapshot(client: &MatrixClient, snapshot: &MatrixRoomSnapshot) -> bool {
+    if snapshot.direct || client.is_direct_room(&snapshot.room_id) {
+        return true;
+    }
+    snapshot
+        .members
+        .values()
+        .filter(|member| member.joined())
+        .count()
+        == 2
+}
+
+fn room_title(snapshot: &MatrixRoomSnapshot) -> String {
+    snapshot
+        .name
+        .clone()
+        .or_else(|| snapshot.canonical_alias.clone())
+        .or_else(|| snapshot.topic.clone())
+        .unwrap_or_else(|| snapshot.room_id.clone())
+}
+
+fn target_ids(target: &MessageTarget) -> Result<(&str, &str)> {
+    match target {
+        MessageTarget::Chat {
+            chat_id,
+            message_id,
+        }
+        | MessageTarget::Channel {
+            channel_id: chat_id,
+            message_id,
+            ..
+        } => Ok((chat_id, message_id)),
+    }
+}
+
 fn reaction_key(reaction_type: &str) -> Result<String> {
     if reaction_type.trim().is_empty() {
         return Err(Error::Backend(
@@ -561,6 +696,7 @@ impl Remote for MatrixClient {
             .rooms()
             .values()
             .filter(|snapshot| snapshot.joined)
+            .filter(|snapshot| is_direct_room_snapshot(self, snapshot))
             .map(|snapshot| self.chat_from_snapshot(snapshot))
             .collect();
         items.sort_by(|left, right| {
@@ -598,14 +734,48 @@ impl Remote for MatrixClient {
     }
 
     async fn joined_teams(&self) -> Result<Vec<graph::Team>> {
-        Ok(Vec::new())
+        let mut teams = Vec::new();
+        for snapshot in self.rooms().values().filter(|snapshot| snapshot.joined) {
+            if snapshot.direct || self.is_direct_room(&snapshot.room_id) {
+                continue;
+            }
+            let joined_count = snapshot
+                .members
+                .values()
+                .filter(|member| member.joined())
+                .count();
+            if joined_count == 2 {
+                continue;
+            }
+            teams.push(graph::Team {
+                id: snapshot.room_id.clone(),
+                display_name: room_title(snapshot),
+            });
+        }
+        Ok(teams)
     }
 
     async fn channels_for_teams(
         &self,
-        _team_ids: &[String],
+        team_ids: &[String],
     ) -> Result<Vec<Result<Vec<graph::Channel>>>> {
-        Ok(Vec::new())
+        let rooms = self.rooms();
+        let mut listings = Vec::with_capacity(team_ids.len());
+        for team_id in team_ids {
+            let channels = rooms
+                .get(team_id)
+                .filter(|snapshot| snapshot.joined)
+                .map(|snapshot| {
+                    vec![graph::Channel {
+                        id: snapshot.room_id.clone(),
+                        display_name: room_title(snapshot),
+                        membership_type: Some("standard".to_owned()),
+                    }]
+                })
+                .unwrap_or_default();
+            listings.push(Ok(channels));
+        }
+        Ok(listings)
     }
 
     async fn chat_messages(
@@ -644,7 +814,7 @@ impl Remote for MatrixClient {
             &snapshot,
             &polled,
             self.my_user_id().as_deref().unwrap_or_default(),
-            self.homeserver(),
+            &self.homeserver(),
         )
         .ok_or_else(|| Error::UnknownConversation(chat_id.to_owned()))
     }
@@ -652,79 +822,118 @@ impl Remote for MatrixClient {
     async fn channel_messages(
         &self,
         _team_id: &str,
-        _channel_id: &str,
-        _top: usize,
+        channel_id: &str,
+        top: usize,
     ) -> Result<RemotePage> {
-        Err(Error::Unsupported("matrix channels"))
+        self.chat_messages_core(channel_id, None, top).await
     }
 
-    async fn channel_messages_at(&self, _next_link: &str) -> Result<RemotePage> {
-        Err(Error::Unsupported("matrix channels"))
+    async fn channel_messages_at(&self, next_link: &str) -> Result<RemotePage> {
+        let room_id = decode_cursor_room(next_link)?;
+        self.chat_messages_core(&room_id, Some(next_link), 50).await
     }
 
     async fn channel_message(
         &self,
         _team_id: &str,
-        _channel_id: &str,
-        _message_id: &str,
+        channel_id: &str,
+        message_id: &str,
     ) -> Result<Message> {
-        Err(Error::Unsupported("matrix channels"))
+        self.chat_message(channel_id, message_id).await
     }
 
     async fn channel_reply(
         &self,
         _team_id: &str,
-        _channel_id: &str,
+        channel_id: &str,
         _message_id: &str,
-        _reply_id: &str,
+        reply_id: &str,
     ) -> Result<Message> {
-        Err(Error::Unsupported("matrix channels"))
+        self.chat_message(channel_id, reply_id).await
     }
 
     async fn channel_delta(
         &self,
         _team_id: &str,
-        _channel_id: &str,
+        channel_id: &str,
         _modified_after: Option<DateTime<Utc>>,
     ) -> Result<teams_core::DeltaPage> {
-        Err(Error::Unsupported("matrix channels"))
+        let page = self.chat_messages_core(channel_id, None, 50).await?;
+        Ok(teams_core::DeltaPage {
+            items: page.items,
+            next_link: None,
+            delta_link: None,
+        })
     }
 
-    async fn channel_delta_at(&self, _link: &str) -> Result<teams_core::DeltaPage> {
-        Err(Error::Unsupported("matrix channels"))
+    async fn channel_delta_at(&self, link: &str) -> Result<teams_core::DeltaPage> {
+        let page = self.channel_messages_at(link).await?;
+        Ok(teams_core::DeltaPage {
+            items: page.items,
+            next_link: page.next_link,
+            delta_link: None,
+        })
     }
 
     async fn channel_replies(
         &self,
         _team_id: &str,
-        _channel_id: &str,
-        _root_ids: &[String],
+        channel_id: &str,
+        root_ids: &[String],
     ) -> Result<Vec<Result<Vec<Message>>>> {
-        Err(Error::Unsupported("matrix channels"))
+        let mut answers = Vec::with_capacity(root_ids.len());
+        for root_id in root_ids {
+            let result = async {
+                let events = self
+                    .room_relation_events(channel_id, root_id, "m.thread")
+                    .await
+                    .map_err(into_core_error)?;
+                let snapshot = self
+                    .room(channel_id)
+                    .unwrap_or_else(|| empty_snapshot(channel_id));
+                let polled = poll_messages(&events);
+                Ok(polled
+                    .iter()
+                    .filter_map(|message| {
+                        message_from_polled(
+                            &snapshot,
+                            message,
+                            self.my_user_id().as_deref().unwrap_or_default(),
+                            &self.homeserver(),
+                        )
+                    })
+                    .collect())
+            }
+            .await;
+            answers.push(result);
+        }
+        Ok(answers)
     }
 
     async fn send_channel_message(
         &self,
         _team_id: &str,
-        _channel_id: &str,
-        _html: &str,
-        _subject: Option<&str>,
-        _mentions: &[OutgoingMention],
-        _extras: &MessageExtras,
+        channel_id: &str,
+        html: &str,
+        subject: Option<&str>,
+        mentions: &[OutgoingMention],
+        extras: &MessageExtras,
     ) -> Result<Message> {
-        Err(Error::Unsupported("matrix channels"))
+        self.send_channel_event(channel_id, html, subject, mentions, extras, None)
+            .await
     }
 
     async fn reply_to_channel_message(
         &self,
         _team_id: &str,
-        _channel_id: &str,
-        _message_id: &str,
-        _html: &str,
-        _mentions: &[OutgoingMention],
-        _extras: &MessageExtras,
+        channel_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[OutgoingMention],
+        extras: &MessageExtras,
     ) -> Result<Message> {
-        Err(Error::Unsupported("matrix channels"))
+        self.send_channel_event(channel_id, html, None, mentions, extras, Some(message_id))
+            .await
     }
 
     async fn post_chatsvc_message(
@@ -734,11 +943,18 @@ impl Remote for MatrixClient {
         _display_name: &str,
         _properties: &Value,
     ) -> Result<String> {
-        let ConversationRef::Chat { chat_id } = conversation else {
-            return Err(Error::Unsupported("matrix channels"));
+        let room_id = match conversation {
+            ConversationRef::Chat { chat_id }
+            | ConversationRef::ChannelRoot {
+                channel_id: chat_id,
+            }
+            | ConversationRef::ChannelReply {
+                channel_id: chat_id,
+                ..
+            } => chat_id.as_str(),
         };
         let plain = html_to_plain(html);
-        core(self.send_message(chat_id, html, &plain).await)
+        core(self.send_message(room_id, html, &plain).await)
     }
 
     async fn upload_ams_image(
@@ -785,7 +1001,25 @@ impl Remote for MatrixClient {
     }
 
     async fn set_read_horizon(&self, conversation_id: &str, horizon: &str) -> Result<()> {
-        let event_id = horizon_event_id(horizon).ok_or(Error::StaleOlderLink)?;
+        let event_id = match horizon_event_id(horizon) {
+            Some(event_id) => event_id,
+            // Teams horizons are `<ms>;<ms>;<id>`, while Matrix only needs an event id.
+            // When the stored horizon has no event id, mark the newest known room event
+            // instead of failing the whole read action.
+            None => self
+                .room(conversation_id)
+                .and_then(|snapshot| {
+                    snapshot
+                        .timeline
+                        .last()
+                        .and_then(|event| event.event_id.clone())
+                })
+                .or_else(|| {
+                    self.room(conversation_id)
+                        .and_then(|snapshot| snapshot.last_event_id)
+                })
+                .ok_or(Error::StaleOlderLink)?,
+        };
         match self.set_read_marker(conversation_id, &event_id).await {
             Ok(()) => Ok(()),
             Err(MatrixError::Api {
@@ -808,33 +1042,28 @@ impl Remote for MatrixClient {
     }
 
     async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()> {
-        let ConversationRef::Chat { chat_id } = conversation else {
-            return Err(Error::Unsupported("matrix channels"));
+        let room_id = match conversation {
+            ConversationRef::Chat { chat_id }
+            | ConversationRef::ChannelRoot {
+                channel_id: chat_id,
+            }
+            | ConversationRef::ChannelReply {
+                channel_id: chat_id,
+                ..
+            } => chat_id.as_str(),
         };
         let my_user_id = self.ensure_my_user_id().await?;
-        core(self.send_typing(chat_id, &my_user_id, active).await)
+        core(self.send_typing(room_id, &my_user_id, active).await)
     }
 
     async fn set_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()> {
-        let MessageTarget::Chat {
-            chat_id,
-            message_id,
-        } = target
-        else {
-            return Err(Error::Unsupported("matrix channels"));
-        };
+        let (chat_id, message_id) = target_ids(target)?;
         let key = reaction_key(reaction_type)?;
         core(self.send_reaction(chat_id, message_id, &key).await).map(|_| ())
     }
 
     async fn unset_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()> {
-        let MessageTarget::Chat {
-            chat_id,
-            message_id,
-        } = target
-        else {
-            return Err(Error::Unsupported("matrix channels"));
-        };
+        let (chat_id, message_id) = target_ids(target)?;
         let key = reaction_key(reaction_type)?;
         let my_user_id = self.ensure_my_user_id().await?;
         match self
@@ -851,28 +1080,37 @@ impl Remote for MatrixClient {
         &self,
         target: &MessageTarget,
         html: &str,
-        _mentions: &[OutgoingMention],
+        mentions: &[OutgoingMention],
         _extras: &MessageExtras,
         _subject: Option<&str>,
     ) -> Result<()> {
-        let MessageTarget::Chat {
-            chat_id,
-            message_id,
-        } = target
-        else {
-            return Err(Error::Unsupported("matrix channels"));
+        let (chat_id, message_id) = match target {
+            MessageTarget::Chat {
+                chat_id,
+                message_id,
+            }
+            | MessageTarget::Channel {
+                channel_id: chat_id,
+                message_id,
+                ..
+            } => (chat_id.as_str(), message_id.as_str()),
         };
-        let plain = html_to_plain(html);
-        core(self.edit_message(chat_id, message_id, html, &plain).await).map(|_| ())
+        let html = mentions_html(html, mentions);
+        let plain = html_to_plain(&html);
+        core(self.edit_message(chat_id, message_id, &html, &plain).await).map(|_| ())
     }
 
     async fn soft_delete_message(&self, _user_id: &str, target: &MessageTarget) -> Result<()> {
-        let MessageTarget::Chat {
-            chat_id,
-            message_id,
-        } = target
-        else {
-            return Err(Error::Unsupported("matrix channels"));
+        let (chat_id, message_id) = match target {
+            MessageTarget::Chat {
+                chat_id,
+                message_id,
+            }
+            | MessageTarget::Channel {
+                channel_id: chat_id,
+                message_id,
+                ..
+            } => (chat_id.as_str(), message_id.as_str()),
         };
         core(self.redact(chat_id, message_id, None).await).map(|_| ())
     }

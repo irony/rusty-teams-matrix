@@ -156,10 +156,11 @@ impl Mode {
     pub fn capabilities(self) -> app_base::capabilities::Capabilities {
         let caps = app_base::capabilities::Capabilities::for_context(self.context);
         if self.matrix {
-            // The Matrix MVP shows the chat list and chats. Everything Teams-only is gated off:
-            // channels/teams, guest orgs, org chart, presence, calendar, calls and agents.
+            // Matrix group rooms are exposed as teams/channels so channel posts can use the
+            // existing channel composer. Guest orgs, org chart, presence, calendar, calls
+            // and agents remain Teams-only.
             return app_base::capabilities::Capabilities {
-                teams_and_channels: false,
+                teams_and_channels: true,
                 guest_orgs: false,
                 org_chart: false,
                 work_presence: false,
@@ -217,9 +218,11 @@ pub struct AppState {
     /// Whether the Matrix sign-in dialog is open (`--matrix` without a saved session).
     pub matrix_sign_in_open: bool,
     pub matrix_sign_in_error: Option<String>,
-    /// The homeserver selected for the Matrix session, used by the token sign-in dialog.
+    /// The homeserver selected for the Matrix session.
     pub matrix_homeserver: String,
     pub matrix_sign_in_submitting: bool,
+    /// A new Matrix sign-in attempt invalidates an older callback task that finishes late.
+    pub matrix_sign_in_generation: u64,
     pub sign_in_host: Option<String>,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
@@ -521,6 +524,7 @@ impl AppState {
             matrix_sign_in_error: None,
             matrix_homeserver: String::new(),
             matrix_sign_in_submitting: false,
+            matrix_sign_in_generation: 0,
             sign_in_host: None,
             live: LiveState::Off,
             last_sync: None,
@@ -2078,44 +2082,77 @@ impl AppState {
         self.matrix_homeserver = homeserver.clone();
         self.matrix_sign_in_error = None;
         self.matrix_sign_in_submitting = true;
+        self.matrix_sign_in_generation = self.matrix_sign_in_generation.wrapping_add(1);
+        let generation = self.matrix_sign_in_generation;
         self.connection = ConnectionState::Connecting;
         self.refresh_connection_banner(cx);
         cx.emit(AppEvent::Status);
         let account = self.account.clone();
         let store = self.store.clone();
         let image_dir = crate::backend::image_directory(&account);
+        let browser = self.browser.clone();
         cx.spawn(async move |this, cx| {
             let host = homeserver;
-            let login = crate::runtime::spawn(async move {
-                crate::matrix_auth::begin_sso(&host).await
-            })
-            .await;
+            let login =
+                crate::runtime::spawn(async move { crate::matrix_auth::begin_sso(&host).await })
+                    .await;
             let pending = match login {
                 Ok(Ok(pending)) => pending,
                 Ok(Err(error)) => {
-                    this.update(cx, |state, cx| state.finish_matrix_sign_in(Err(error.to_string()), cx)).ok();
+                    this.update(cx, |state, cx| {
+                        if state.matrix_sign_in_generation == generation {
+                            state.finish_matrix_sign_in(Err(error.to_string()), cx);
+                        }
+                    })
+                    .ok();
                     return;
                 }
                 Err(error) => {
-                    this.update(cx, |state, cx| state.finish_matrix_sign_in(Err(error.to_string()), cx)).ok();
+                    this.update(cx, |state, cx| {
+                        if state.matrix_sign_in_generation == generation {
+                            state.finish_matrix_sign_in(Err(error.to_string()), cx);
+                        }
+                    })
+                    .ok();
                     return;
                 }
             };
+            app_base::diagnostics::record(format!(
+                "matrix: MAS authorization started for {}",
+                pending.homeserver
+            ));
             let url = pending.authorize_url.clone();
-            this.update(cx, |_, cx| app_base::open_link::open_url(cx, &url)).ok();
+            let opened_in_app = browser
+                .as_ref()
+                .is_some_and(|browser| browser.open_url_window(&url));
+            if !opened_in_app {
+                crate::external_browser::open_url_in_background(&url);
+            }
+            let account_for_session = account.clone();
             let session = crate::runtime::spawn(async move {
-                crate::matrix_auth::finish_sso(&account, pending).await
+                crate::matrix_auth::finish_sso(&account_for_session, pending).await
             })
             .await;
             let outcome = match session {
-                Ok(Ok(session)) => crate::backend::start_matrix_session(store, session, image_dir)
-                    .map(|receiver| receiver),
+                Ok(Ok(session)) => crate::backend::start_matrix_session_for(
+                    account.clone(),
+                    store,
+                    session,
+                    image_dir,
+                )
+                .map(|receiver| receiver),
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(error) => Err(error.to_string()),
             };
             match outcome {
                 Ok(mut receiver) => {
-                    this.update(cx, |state, cx| state.finish_matrix_sign_in(Ok(()), cx)).ok();
+                    app_base::diagnostics::record("matrix: MAS sign-in completed");
+                    this.update(cx, |state, cx| {
+                        if state.matrix_sign_in_generation == generation {
+                            state.finish_matrix_sign_in(Ok(()), cx);
+                        }
+                    })
+                    .ok();
                     while let Some(event) = receiver.recv().await {
                         if this.update(cx, |state, cx| state.apply(event, cx)).is_err() {
                             break;
@@ -2123,7 +2160,13 @@ impl AppState {
                     }
                 }
                 Err(error) => {
-                    this.update(cx, |state, cx| state.finish_matrix_sign_in(Err(error), cx)).ok();
+                    app_base::diagnostics::record(format!("matrix: MAS sign-in failed: {error}"));
+                    this.update(cx, |state, cx| {
+                        if state.matrix_sign_in_generation == generation {
+                            state.finish_matrix_sign_in(Err(error), cx);
+                        }
+                    })
+                    .ok();
                 }
             }
         })
@@ -2137,6 +2180,7 @@ impl AppState {
             Ok(()) => {
                 self.matrix_sign_in_open = false;
                 self.matrix_sign_in_error = None;
+                self.connection = ConnectionState::Connecting;
             }
             Err(error) => {
                 self.matrix_sign_in_error = Some(error);

@@ -65,7 +65,10 @@ impl std::fmt::Display for MatrixAuthError {
             Self::NotSignedIn => write!(formatter, "not signed in to Matrix"),
             Self::Cancelled => write!(formatter, "Matrix sign-in was cancelled"),
             Self::InvalidCallback(reason) => {
-                write!(formatter, "the Matrix sign-in callback was invalid: {reason}")
+                write!(
+                    formatter,
+                    "the Matrix sign-in callback was invalid: {reason}"
+                )
             }
             Self::Api(message) => write!(formatter, "Matrix sign-in failed: {message}"),
             Self::Storage(message) => write!(formatter, "Matrix session storage failed: {message}"),
@@ -77,7 +80,9 @@ impl std::error::Error for MatrixAuthError {}
 
 /// Location of the non-secret Matrix session record in an account's data folder.
 pub fn session_file(account: &store::account::Account) -> Option<std::path::PathBuf> {
-    account.data_local_dir().map(|folder| folder.join(SESSION_FILE))
+    account
+        .data_local_dir()
+        .map(|folder| folder.join(SESSION_FILE))
 }
 
 pub fn load_record(account: &store::account::Account) -> Option<MatrixSessionRecord> {
@@ -170,8 +175,8 @@ pub async fn load_session(
     homeserver: &str,
 ) -> Result<MatrixSession, MatrixAuthError> {
     let record = load_record(account).ok_or(MatrixAuthError::NotSignedIn)?;
-    let selected = crate::backend::validate_matrix_homeserver(homeserver)
-        .map_err(MatrixAuthError::Storage)?;
+    let selected =
+        crate::backend::validate_matrix_homeserver(homeserver).map_err(MatrixAuthError::Storage)?;
     if record.homeserver.trim_end_matches('/') != selected {
         return Err(MatrixAuthError::NotSignedIn);
     }
@@ -251,15 +256,11 @@ impl std::fmt::Debug for PendingMatrixLogin {
     }
 }
 
-const MATRIX_OAUTH_REDIRECT: &str = "http://127.0.0.1:8765/callback";
-
 /// Discovers MAS, registers (or reuses) a native public client, and returns the browser URL
 /// plus the loopback listener that receives the authorization code.
-pub async fn begin_sso(
-    homeserver: &str,
-) -> Result<PendingMatrixLogin, MatrixAuthError> {
-    let homeserver = crate::backend::validate_matrix_homeserver(homeserver)
-        .map_err(MatrixAuthError::Storage)?;
+pub async fn begin_sso(homeserver: &str) -> Result<PendingMatrixLogin, MatrixAuthError> {
+    let homeserver =
+        crate::backend::validate_matrix_homeserver(homeserver).map_err(MatrixAuthError::Storage)?;
     let probe = MatrixClient::new(MatrixConfig::new(
         &homeserver,
         "oauth-discovery",
@@ -275,11 +276,24 @@ pub async fn begin_sso(
             "the homeserver did not advertise Matrix OAuth/MAS endpoints".to_owned(),
         ));
     }
-    let client_id = matrix::MATRIX_CLIENT_ID.to_owned();
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 8765)))
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
         .map_err(|error| MatrixAuthError::Storage(error.to_string()))?;
-    let redirect_uri = MATRIX_OAUTH_REDIRECT.to_owned();
+    let port = listener
+        .local_addr()
+        .map_err(|error| MatrixAuthError::Storage(error.to_string()))?
+        .port();
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    let registration = probe.register_native_client(&metadata, &redirect_uri).await;
+    let client_id = match registration {
+        Ok(registration) if !registration.client_id.is_empty() => registration.client_id,
+        Ok(_) => {
+            return Err(MatrixAuthError::Api(
+                "MAS returned no client_id for the native sign-in client".to_owned(),
+            ));
+        }
+        Err(error) => return Err(MatrixAuthError::Api(error.to_string())),
+    };
     let state = random_token(32);
     let code_verifier = random_token(64);
     let code_challenge = pkce_challenge(&code_verifier);
@@ -344,8 +358,8 @@ pub async fn finish_sso(
     )
     .with_refresh_token(token.refresh_token.clone())
     .with_device_id(Some(pending.device_id.clone()));
-    let authed = MatrixClient::new(config)
-        .map_err(|error| MatrixAuthError::Api(error.to_string()))?;
+    let authed =
+        MatrixClient::new(config).map_err(|error| MatrixAuthError::Api(error.to_string()))?;
     let whoami = authed
         .whoami()
         .await
@@ -459,7 +473,10 @@ pub async fn refresh_session(
     account: &store::account::Account,
     session: &MatrixSession,
 ) -> Result<MatrixSession, MatrixAuthError> {
-    let refresh = session.refresh_token.as_deref().ok_or(MatrixAuthError::NotSignedIn)?;
+    let refresh = session
+        .refresh_token
+        .as_deref()
+        .ok_or(MatrixAuthError::NotSignedIn)?;
     let client = client_for_session(session)?;
     let metadata = client
         .auth_metadata()
@@ -468,20 +485,28 @@ pub async fn refresh_session(
     let token = client
         .refresh_oauth_session(
             &metadata,
-            session.record.client_id.as_deref().unwrap_or(matrix::MATRIX_CLIENT_ID),
+            session
+                .record
+                .client_id
+                .as_deref()
+                .unwrap_or(matrix::MATRIX_CLIENT_ID),
             refresh,
         )
         .await
         .map_err(|error| MatrixAuthError::Api(error.to_string()))?;
     if token.access_token.trim().is_empty() {
-        return Err(MatrixAuthError::Api("the refresh returned no access token".to_owned()));
+        return Err(MatrixAuthError::Api(
+            "the refresh returned no access token".to_owned(),
+        ));
     }
     let mut refreshed = session.clone();
     refreshed.access_token = token.access_token;
     if token.refresh_token.is_some() {
         refreshed.refresh_token = token.refresh_token;
     }
-    refreshed.expires_at = token.expires_in.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    refreshed.expires_at = token
+        .expires_in
+        .map(|seconds| Instant::now() + Duration::from_secs(seconds));
     save_session(account, &refreshed).await?;
     Ok(refreshed)
 }
@@ -493,15 +518,15 @@ pub async fn sign_in_with_token(
     homeserver: &str,
     access_token: &str,
 ) -> Result<MatrixSession, MatrixAuthError> {
-    let homeserver = crate::backend::validate_matrix_homeserver(homeserver)
-        .map_err(MatrixAuthError::Storage)?;
+    let homeserver =
+        crate::backend::validate_matrix_homeserver(homeserver).map_err(MatrixAuthError::Storage)?;
     let access_token = access_token.trim();
     if access_token.is_empty() {
         return Err(MatrixAuthError::Api("the access token is empty".to_owned()));
     }
     let config = MatrixConfig::new(&homeserver, access_token, matrix::DEFAULT_SYNC_TIMEOUT);
-    let client = MatrixClient::new(config)
-        .map_err(|error| MatrixAuthError::Api(error.to_string()))?;
+    let client =
+        MatrixClient::new(config).map_err(|error| MatrixAuthError::Api(error.to_string()))?;
     let whoami = client
         .whoami()
         .await
@@ -527,7 +552,6 @@ pub async fn sign_in_with_token(
     Ok(session)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,5 +563,4 @@ mod tests {
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
     }
-
 }

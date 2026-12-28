@@ -494,7 +494,8 @@ impl<R: Remote + ?Sized> SyncEngine<R> {
                         .map(|channel| channel.id.clone())
                         .collect();
                     self.store.remove_channels_except(team_id, &kept)?;
-                    self.store.remove_chats(&kept)?;
+                    // A room mapped to a channel is owned by the channel list; keep its
+                    // chat cache so channel messages can reuse the same conversation id.
                     refresh.channels += channel_records.len();
                 }
                 Err(error) => {

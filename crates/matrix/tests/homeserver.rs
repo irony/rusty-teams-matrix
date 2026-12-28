@@ -757,3 +757,238 @@ fn cursor_shapes_are_not_sent_anywhere() {
         Err(MatrixError::CursorMismatch { .. })
     ));
 }
+
+#[tokio::test]
+async fn oauth_metadata_registration_and_token_exchange_follow_mas_contract() {
+    let (homeserver, script, handle) = serve(Arc::new(|seen| {
+        if seen.target == "/_matrix/client/v1/auth_metadata" {
+            return (
+                200,
+                json!({
+                    "issuer": "https://mas.example/",
+                    "authorization_endpoint": "https://mas.example/authorize",
+                    "token_endpoint": "https://mas.example/oauth2/token",
+                    "registration_endpoint": "https://mas.example/oauth2/registration",
+                    "code_challenge_methods_supported": ["S256"]
+                }),
+            );
+        }
+        if seen.target == "/oauth2/registration" {
+            return (
+                201,
+                json!({
+                    "client_id": "native-client-id",
+                    "redirect_uris": ["http://127.0.0.1:4242/callback"]
+                }),
+            );
+        }
+        if seen.target == "/oauth2/token" {
+            return (
+                200,
+                json!({
+                    "access_token": "fixture-access",
+                    "refresh_token": "fixture-refresh",
+                    "expires_in": 300,
+                    "token_type": "Bearer"
+                }),
+            );
+        }
+        (404, json!({"errcode": "M_NOT_FOUND", "error": "no"}))
+    }))
+    .await;
+    let client = client(&homeserver);
+    let metadata = client.auth_metadata().await.unwrap();
+    assert_eq!(
+        metadata.authorization_endpoint,
+        "https://mas.example/authorize"
+    );
+    let url = MatrixClient::oauth_authorize_url(
+        &metadata,
+        "native-client-id",
+        "http://127.0.0.1:4242/callback",
+        "state-fixture",
+        "challenge-fixture",
+        "rustyteams1234567890",
+    )
+    .unwrap();
+    assert!(url.starts_with("https://mas.example/authorize?"));
+    assert!(url.contains("code_challenge_method=S256"));
+    assert!(url.contains("state=state-fixture"));
+    assert!(url.contains("scope="));
+    let scope = url
+        .split("scope=")
+        .nth(1)
+        .and_then(|v| v.split('&').next())
+        .unwrap();
+    assert!(
+        scope.contains("urn%3Amatrix%3Aclient%3Aapi%3A*")
+            || scope.contains("urn:matrix:client:api:*"),
+        "{scope}"
+    );
+    handle.abort();
+}
+
+#[tokio::test]
+async fn channel_post_and_reply_use_room_send_with_thread_relation() {
+    let (homeserver, script, handle) = serve(Arc::new(|seen| {
+        if seen.target.contains("/send/m.room.message/") {
+            return send_ack("$thread-event");
+        }
+        if seen.target.contains("/account/whoami") {
+            return (200, json!({"user_id": "@me:example"}));
+        }
+        (404, json!({"errcode": "M_NOT_FOUND", "error": "no"}))
+    }))
+    .await;
+    let client = client(&homeserver);
+    let mention = graph::OutgoingMention {
+        id: 0,
+        text: "Ada".to_owned(),
+        target: graph::MentionTarget::User {
+            user_id: "@ada:example".to_owned(),
+        },
+    };
+    let message = Remote::send_channel_message(
+        &client,
+        "!team:example",
+        "!room:example",
+        "<p>Hello <at id=\"0\">Ada</at></p>",
+        Some("Topic"),
+        &[mention.clone()],
+        &graph::MessageExtras::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message.id, "$thread-event");
+    assert_eq!(message.subject.as_deref(), Some("Topic"));
+    assert!(message.reply_to_id.is_none());
+    assert!(
+        message
+            .body
+            .as_ref()
+            .and_then(|body| body.content.as_deref())
+            .is_some_and(|html| html.contains("https://matrix.to/#/@ada:example"))
+    );
+    let seen = script.take();
+    let post = seen
+        .iter()
+        .find(|request| request.target.contains("/send/m.room.message/"))
+        .unwrap();
+    let body = post.body.as_ref().unwrap();
+    assert_eq!(body["subject"], "Topic");
+    assert!(body.get("m.relates_to").is_none());
+    assert!(
+        body["formatted_body"]
+            .as_str()
+            .unwrap()
+            .contains("matrix.to/#/@ada:example")
+    );
+
+    Remote::reply_to_channel_message(
+        &client,
+        "!team:example",
+        "!room:example",
+        "$root",
+        "<p>Reply</p>",
+        &[],
+        &graph::MessageExtras::default(),
+    )
+    .await
+    .unwrap();
+    let seen = script.take();
+    let reply = seen
+        .iter()
+        .find(|request| request.target.contains("/send/m.room.message/"))
+        .unwrap();
+    let body = reply.body.as_ref().unwrap();
+    assert_eq!(body["m.relates_to"]["rel_type"], "m.thread");
+    assert_eq!(body["m.relates_to"]["event_id"], "$root");
+    assert_eq!(body["m.relates_to"]["m.in_reply_to"]["event_id"], "$root");
+    handle.abort();
+}
+
+#[tokio::test]
+async fn thread_relation_maps_to_a_reply_id_for_channel_grouping() {
+    let (homeserver, _script, handle) = serve(Arc::new(|seen| {
+        if seen.target.contains("/event/") {
+            return (
+                200,
+                json!({
+                    "type": "m.room.message",
+                    "event_id": "$reply",
+                    "sender": "@ada:example",
+                    "origin_server_ts": 1_700_000_000_000i64,
+                    "content": {
+                        "msgtype": "m.text",
+                        "body": "Reply",
+                        "m.relates_to": {
+                            "rel_type": "m.thread",
+                            "event_id": "$root",
+                            "m.in_reply_to": {"event_id": "$root"}
+                        }
+                    }
+                }),
+            );
+        }
+        (404, json!({"errcode": "M_NOT_FOUND", "error": "no"}))
+    }))
+    .await;
+    let client = client(&homeserver);
+    let message = client
+        .chat_message("!room:example", "$reply")
+        .await
+        .unwrap();
+    assert_eq!(message.reply_to_id.as_deref(), Some("$root"));
+    handle.abort();
+}
+
+#[tokio::test]
+async fn sync_engine_can_post_to_a_matrix_group_room_as_a_channel() {
+    use std::sync::Arc;
+    let (homeserver, script, handle) = serve(Arc::new(|seen| {
+        if seen.target.contains("/account/whoami") {
+            return (200, json!({"user_id": "@me:example"}));
+        }
+        if seen.target.contains("/send/m.room.message/") {
+            return send_ack("$posted");
+        }
+        if seen.target.contains("/profile/") {
+            return (200, json!({"displayname": "Me"}));
+        }
+        (404, json!({"errcode": "M_NOT_FOUND", "error": "no"}))
+    }))
+    .await;
+    let client = client(&homeserver);
+    // Seed the room snapshot as a group room with three members.
+    let response: matrix::MatrixSyncResponse = serde_json::from_value(json!({
+        "next_batch": "b1",
+        "rooms": {"join": {"!room:example": {
+            "state": {"events": [
+                {"type": "m.room.member", "state_key": "@me:example", "content": {"membership": "join", "displayname": "Me"}},
+                {"type": "m.room.member", "state_key": "@ada:example", "content": {"membership": "join"}},
+                {"type": "m.room.member", "state_key": "@bob:example", "content": {"membership": "join"}}
+            ]}
+        }}}
+    })).unwrap();
+    client.apply_sync(response, true).unwrap();
+    let store = Arc::new(store::Store::open_in_memory().unwrap());
+    store.upsert_teams(&[store::TeamRecord { id: "!room:example".into(), name: "Room".into() }]).unwrap();
+    store.upsert_channels(&[store::ChannelRecord {
+        id: "!room:example".into(),
+        team_id: "!room:example".into(),
+        name: "Room".into(),
+        membership_type: Some("standard".into()),
+        last_message_at: None,
+        unread: false,
+    }]).unwrap();
+    let engine = teams_core::SyncEngine::new_dyn(client, store);
+    let record = engine.post_to_channel("!room:example", "hello", Some("Topic"))
+        .await
+        .unwrap();
+    assert_eq!(record.message_id, "$posted");
+    let seen = script.take();
+    let send = seen.iter().find(|request| request.target.contains("/send/m.room.message/")).unwrap();
+    assert_eq!(send.body.as_ref().unwrap()["subject"], "Topic");
+    assert_eq!(send.body.as_ref().unwrap()["body"], "hello");
+    handle.abort();
+}
