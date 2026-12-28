@@ -582,7 +582,7 @@ impl SidebarView {
             SidebarTab::Agents => crate::agents::agents_enabled(cx),
             SidebarTab::Calendar => state.calendar_available(),
             SidebarTab::Channels => state.mode.capabilities().teams_and_channels,
-            SidebarTab::Calls => state.mode.capabilities().calls(),
+            SidebarTab::Calls => state.mode.capabilities().calls() && !state.mode.matrix,
             SidebarTab::Activity | SidebarTab::Chats => true,
         }
     }

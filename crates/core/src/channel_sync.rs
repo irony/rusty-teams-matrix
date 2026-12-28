@@ -16,7 +16,7 @@ struct DeltaRun {
     complete: bool,
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub(crate) async fn fetch_newer_channel(
         &self,
         team_id: &str,

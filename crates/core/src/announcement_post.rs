@@ -29,7 +29,7 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((read(16..20)?, read(20..24)?))
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Graph rejects the banner card from a user token, so the post goes out plain and the
     /// chat service adds the card. The image is uploaded first so a failed upload sends nothing.
     pub async fn post_announcement(

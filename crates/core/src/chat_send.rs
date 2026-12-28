@@ -21,7 +21,7 @@ pub(crate) struct ChatsvcSent {
     pub html: String,
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Posts like Teams web: mention spans, AMS images and the `files` property; `quote` puts a reply quote first.
     pub(crate) async fn send_via_chatsvc(
         &self,

@@ -104,7 +104,7 @@ pub(crate) async fn load_profile(graph: &Graph, user_id: &str) -> Result<PersonP
     ))
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn person_profile(&self, user_id: &str) -> Result<PersonProfile> {
         self.remote.person_profile(user_id).await
     }

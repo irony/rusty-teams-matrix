@@ -5,7 +5,7 @@ use crate::engine::{META_USER_ID, SyncEngine};
 use crate::error::Result;
 use crate::remote::Remote;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Newest first, prefix match on every word, `from:name` filters the sender. Snippets mark matches with `HIGHLIGHT_START` / `HIGHLIGHT_END`.
     pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         Ok(self.store.search_messages(query, None, limit)?)

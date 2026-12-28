@@ -13,7 +13,7 @@ pub struct LibraryFile {
     pub cached_url: Option<String>,
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Streams the file behind a OneDrive or SharePoint link chunk by chunk into `write`.
     pub async fn download_file(
         &self,

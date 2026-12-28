@@ -10,6 +10,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+async-trait = "0.1"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
 clap = { version = "4", features = ["derive"] }
@@ -38,6 +39,7 @@ graph = { path = "crates/graph" }
 store = { path = "crates/store" }
 mcp = { path = "crates/mcp" }
 teams-core = { path = "crates/core" }
+matrix = { path = "crates/matrix" }
 gpui-kit = "=0.7.1"
 reqwest_client = { package = "gpui-pre-reqwest-client", version = "=0.3.8" }
 calling = { path = "crates/calling" }

@@ -10,6 +10,7 @@ name = "teams_core"
 doctest = false
 
 [dependencies]
+async-trait.workspace = true
 chatsvc.workspace = true
 chrono.workspace = true
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }

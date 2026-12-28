@@ -16,6 +16,7 @@ use crate::backend::Engine;
 
 const IMAGE_WAIT: Duration = Duration::from_secs(10);
 const GUEST_ORG_NO_CALENDAR: &str = "the calendar is not available while a guest org is open";
+const NO_TEAMS_SESSION: &str = "the calendar is not available on this backend";
 
 pub struct AppSource {
     store: Arc<Store>,
@@ -38,13 +39,15 @@ impl AppSource {
         self.engine.get().ok_or(SourceError::NotConnected)
     }
 
-    /// The Outlook calendar of the open org. A guest has no mailbox there, so a guest org has none.
+    /// The Outlook calendar of the open org. A guest has no mailbox there, so a guest org has none;
+    /// a non-Graph backend (Matrix) has no Outlook calendar at all.
     fn calendar_api(&self) -> Result<Calendar, SourceError> {
-        let session = self.engine()?.remote().session();
+        let session = crate::backend::teams_session(self.engine()?)
+            .ok_or_else(|| SourceError::Failed(NO_TEAMS_SESSION.to_owned()))?;
         if session.tenant().is_some() {
             return Err(SourceError::Failed(GUEST_ORG_NO_CALENDAR.to_owned()));
         }
-        Ok(Calendar::new(session))
+        Ok(Calendar::new(&session))
     }
 }
 
@@ -236,7 +239,9 @@ impl TeamsSource for AppSource {
     fn transcript<'a>(&'a self, meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
         Box::pin(async move {
             let engine = self.engine()?;
-            let transcript = Transcripts::new(engine.remote().session())
+            let session = crate::backend::teams_session(engine)
+                .ok_or_else(|| SourceError::Failed(NO_TEAMS_SESSION.to_owned()))?;
+            let transcript = Transcripts::new(&session)
                 .for_meeting_chat(meeting_chat_id)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;

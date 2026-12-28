@@ -7,7 +7,7 @@ use crate::events::CoreEvent;
 use crate::message_link::{ChannelAddress, channel_link, team_link};
 use crate::remote::Remote;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn set_channel_pinned(&self, channel_id: &str, pinned: bool) -> Result<()> {
         let channel_ids = self
             .folder_source()?

@@ -19,7 +19,7 @@ fn is_gone(error: &Error) -> bool {
     )
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Once per conversation and session (again after a failed Graph read), for cached forwards stored before their original message was kept.
     pub(crate) async fn heal_forwards(&self, conversation_id: &str) -> bool {
         let first = self

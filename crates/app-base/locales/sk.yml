@@ -1254,11 +1254,17 @@ auth:
     reconnecting: Znova sa pripája...
     offline: Pri pripájaní k Teams sa niečo pokazilo. Znova sa pripojte, aby ste mohli pokračovať v konverzácii.
     sign_in: Vyžaduje sa prihlásenie. Prihláste sa do Teams v otvorenom okne prehliadača.
+    matrix_token: "Matrix sign-in required. Set RUSTY_TEAMS_MATRIX_TOKEN with a session token from Element and restart."
     back_to_org: "Späť na %{name}"
     personal_account_unsupported: Osobné účty Microsoft zatiaľ nie sú podporované. Prihláste sa pracovným alebo školským účtom. Aplikácia to kontroluje znova každú minútu.
     live_unavailable: Živé aktualizácie nie sú dostupné
     last_synced: "Naposledy synchronizované %{time}"
     sign_in_page: "Prihlasovacia stránka: %{host}"
+  matrix_sign_in:
+    title: "Prihlásiť sa do Matrix"
+    hint: "Vložte prístupový token Matrix z Element. Uloží sa do systémového kľúčenky."
+    token_placeholder: "Prístupový token"
+    token_hint: "Token zobrazte alebo skopírujte v Element a vložte ho sem."
   email_prompt:
     title: Prihlásiť sa do Teams
     hint: Zadajte e-mail, aby aplikácia rozlíšila pracovný alebo školský účet od osobného.
@@ -2679,6 +2685,7 @@ errors:
     picture_unreadable: "obrázok sa nedá prečítať"
     picture_too_big_to_shrink: "obrázok sa nedá dostatočne zmenšiť"
     posted_without_banner: "odoslané bez banneru"
+    backend: "%{message}"
     stale_older_link: "odkaz na staršiu históriu chatu už nie je použiteľný"
   chatsvc:
     unexpected_answer: "neočakávaná odpoveď služby: %{error}"

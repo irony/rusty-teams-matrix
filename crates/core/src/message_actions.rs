@@ -13,7 +13,7 @@ use crate::message_link::{ChannelLinkInput, channel_message_link, chat_message_l
 use crate::remote::Remote;
 use crate::scheduled::NOTES_CHAT_ID;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// `message_ids` holds 1 to 5 ids, oldest first.
     pub async fn forward_messages(
         &self,

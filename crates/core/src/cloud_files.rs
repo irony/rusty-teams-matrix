@@ -29,7 +29,7 @@ fn found_file(file: SearchFile) -> Option<CloudFile> {
     })
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// The documents Teams lists under "Recent cloud files", newest first.
     pub async fn recent_cloud_files(&self) -> Result<Vec<CloudFile>> {
         Ok(recent_documents(

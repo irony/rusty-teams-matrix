@@ -170,7 +170,7 @@ fn state_of(receipts: &ConversationReceipts, record: &MessageRecord) -> ReceiptS
     }
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub fn with_receipt_debounce(mut self, debounce: Duration) -> Self {
         self.receipts.debounce = debounce;
         self

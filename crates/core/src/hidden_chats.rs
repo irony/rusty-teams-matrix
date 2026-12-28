@@ -149,7 +149,7 @@ pub(crate) fn history_cleared(chat: &Chat, cleared_until_ms: Option<i64>) -> boo
     })
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub(crate) fn with_locally_hidden<T>(
         &self,
         change: impl FnOnce(&mut LocallyHidden) -> T,

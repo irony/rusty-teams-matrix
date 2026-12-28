@@ -615,7 +615,7 @@ pub fn store_section_settings(store: &Store, settings: &ChatSectionSettings) -> 
     Ok(())
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub fn with_folder_source(mut self, source: Arc<dyn FolderSource>) -> Self {
         self.folder_source = Some(source);
         self

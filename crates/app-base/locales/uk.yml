@@ -1254,11 +1254,17 @@ auth:
     reconnecting: Повторне підключення...
     offline: Під час підключення до Teams сталася помилка. Підключіться знову, щоб продовжити розмову.
     sign_in: Потрібно увійти. Увійдіть у Teams у вікні браузера, що відкрилося.
+    matrix_token: "Matrix sign-in required. Set RUSTY_TEAMS_MATRIX_TOKEN with a session token from Element and restart."
     back_to_org: "Назад до %{name}"
     personal_account_unsupported: Особисті облікові записи Microsoft поки не підтримуються. Увійдіть за допомогою робочого або навчального облікового запису. Застосунок перевіряє знову щохвилини.
     live_unavailable: Оновлення наживо недоступні
     last_synced: "Остання синхронізація %{time}"
     sign_in_page: "Сторінка входу: %{host}"
+  matrix_sign_in:
+    title: "Увійти до Matrix"
+    hint: "Вставте токен доступу Matrix з Element. Він зберігається в системному сховищі ключів."
+    token_placeholder: "Токен доступу"
+    token_hint: "Перегляньте або скопіюйте токен в Element, а потім вставте його сюди."
   email_prompt:
     title: Вхід у Teams
     hint: Введіть електронну адресу, щоб застосунок відрізнив робочий або навчальний обліковий запис від особистого.
@@ -2679,6 +2685,7 @@ errors:
     picture_unreadable: "не вдалося прочитати зображення"
     picture_too_big_to_shrink: "не вдалося достатньо зменшити зображення"
     posted_without_banner: "опубліковано без банера"
+    backend: "%{message}"
     stale_older_link: "посилання на старішу історію чату більше не дійсне"
   chatsvc:
     unexpected_answer: "неочікувана відповідь служби: %{error}"

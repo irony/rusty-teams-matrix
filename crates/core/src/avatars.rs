@@ -159,7 +159,7 @@ pub struct Avatar {
     pub content_type: String,
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub fn avatar(&self, user_id: &str) -> Option<Avatar> {
         let record = self.store.avatar(user_id).ok().flatten()?;
         Some(Avatar {

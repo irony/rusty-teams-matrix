@@ -10,7 +10,7 @@ const COPILOT_LOCALE: &str = "en-us";
 const SECONDS_PER_HOUR: i32 = 3600;
 const FALLBACK_TIME_ZONE: &str = "UTC";
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn ask_copilot(&self, chat_id: &str, prompt: &str) -> Result<String> {
         let ask = CopilotAsk {
             user_id: self.my_user_id().await?,

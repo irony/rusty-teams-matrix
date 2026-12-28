@@ -147,11 +147,31 @@ pub struct Mode {
     pub needs_email_prompt: bool,
     /// The demo downloads the public Teams emoticons; tests leave it off and never touch the network.
     pub demo_downloads: bool,
+    /// `--matrix`: a Matrix homeserver backend instead of Teams. Chat UI only: Teams channels,
+    /// calendar, calls, presence, Copilot/MCP agents and the activity feed stay off.
+    pub matrix: bool,
 }
 
 impl Mode {
     pub fn capabilities(self) -> app_base::capabilities::Capabilities {
-        app_base::capabilities::Capabilities::for_context(self.context)
+        let caps = app_base::capabilities::Capabilities::for_context(self.context);
+        if self.matrix {
+            // The Matrix MVP shows the chat list and chats. Everything Teams-only is gated off:
+            // channels/teams, guest orgs, org chart, presence, calendar, calls and agents.
+            return app_base::capabilities::Capabilities {
+                teams_and_channels: false,
+                guest_orgs: false,
+                org_chart: false,
+                work_presence: false,
+                personal_chat: false,
+                personal_calendar_graph: false,
+                personal_onedrive_graph: false,
+                personal_calling: false,
+                mcp_agents: false,
+                ..caps
+            };
+        }
+        caps
     }
 }
 
@@ -194,6 +214,12 @@ pub struct AppState {
     pub(crate) outbox_resending: bool,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
+    /// Whether the Matrix sign-in dialog is open (`--matrix` without a saved session).
+    pub matrix_sign_in_open: bool,
+    pub matrix_sign_in_error: Option<String>,
+    /// The homeserver selected for the Matrix session, used by the token sign-in dialog.
+    pub matrix_homeserver: String,
+    pub matrix_sign_in_submitting: bool,
     pub sign_in_host: Option<String>,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
@@ -491,6 +517,10 @@ impl AppState {
                 ConnectionState::Connecting
             },
             browser_sign_in: BrowserSignInState::Idle,
+            matrix_sign_in_open: false,
+            matrix_sign_in_error: None,
+            matrix_homeserver: String::new(),
+            matrix_sign_in_submitting: false,
             sign_in_host: None,
             live: LiveState::Off,
             last_sync: None,
@@ -1107,8 +1137,13 @@ impl AppState {
         let Some(engine) = self.custom_emoji_engine(Instant::now()) else {
             return;
         };
+        // Teams custom emojis come from the Teams service; a non-Graph backend (Matrix) has none.
+        let Some(session) = crate::backend::teams_session(&engine) else {
+            self.finish_custom_emoji(None, Instant::now());
+            return;
+        };
         let receiver = crate::runtime::spawn(async move {
-            chatsvc::custom_emojis::reaction_keys(engine.remote().session()).await
+            chatsvc::custom_emojis::reaction_keys(&session).await
         });
         self.custom_emoji_task = Some(cx.spawn(async move |this, cx| {
             let keys = receiver.await.ok().and_then(Result::ok);
@@ -2033,6 +2068,93 @@ impl AppState {
         cx.notify();
     }
 
+    /// Opens the in-app Matrix sign-in dialog when no saved session exists.
+    pub fn begin_matrix_sign_in(&mut self, homeserver: String, cx: &mut Context<Self>) {
+        self.matrix_homeserver = homeserver;
+        self.matrix_sign_in_error = None;
+        self.matrix_sign_in_submitting = false;
+        self.matrix_sign_in_open = true;
+        self.connection = ConnectionState::LoginRequired;
+        self.refresh_connection_banner(cx);
+        cx.emit(AppEvent::Status);
+        cx.notify();
+    }
+
+    pub fn close_matrix_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.matrix_sign_in_submitting {
+            return;
+        }
+        self.matrix_sign_in_open = false;
+        self.matrix_sign_in_error = None;
+        cx.notify();
+    }
+
+    /// Validates and stores a pasted Matrix access token, then starts the Matrix backend.
+    /// The token is deliberately moved through the runtime and never retained in AppState.
+    pub fn submit_matrix_token(
+        &mut self,
+        homeserver: String,
+        token: String,
+        cx: &mut Context<Self>,
+    ) {
+        let account = self.account.clone();
+        let store = self.store.clone();
+        let image_dir = crate::backend::image_directory(&account);
+        self.matrix_sign_in_error = None;
+        self.matrix_sign_in_submitting = true;
+        self.matrix_homeserver = homeserver.clone();
+        self.connection = ConnectionState::Connecting;
+        self.refresh_connection_banner(cx);
+        cx.emit(AppEvent::Status);
+        cx.spawn(async move |this, cx| {
+            let host = homeserver.clone();
+            let session = crate::runtime::spawn(async move {
+                crate::matrix_auth::sign_in_with_token(&account, &host, &token).await
+            })
+            .await;
+            let receiver = match session {
+                Ok(Ok(session)) => {
+                    crate::backend::start_matrix_session(store, session, image_dir)
+                }
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            let receiver = match receiver {
+                Ok(receiver) => receiver,
+                Err(error) => {
+                    this.update(cx, |state, cx| {
+                        state.matrix_sign_in_submitting = false;
+                        state.matrix_sign_in_error = Some(error);
+                        state.connection = ConnectionState::LoginRequired;
+                        state.refresh_connection_banner(cx);
+                        cx.emit(AppEvent::Status);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            this.update(cx, |state, cx| {
+                state.matrix_sign_in_open = false;
+                state.matrix_sign_in_submitting = false;
+                state.matrix_sign_in_error = None;
+                cx.emit(AppEvent::Status);
+                cx.notify();
+            })
+            .ok();
+            let mut receiver = receiver;
+            while let Some(event) = receiver.recv().await {
+                if this
+                    .update(cx, |state, cx| state.apply(event, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn apply(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::Connection(connection) => {
@@ -2098,25 +2220,29 @@ impl AppState {
             }
             BackendEvent::IncomingImages(images) => self.prefetch_images(images.into_iter(), cx),
             BackendEvent::Engine(engine) => {
-                crate::agent_api::engine_ready(engine.clone(), cx);
                 self.engine = Some(engine);
                 if self.custom_emoji_deferred {
                     self.load_custom_emoji(cx);
                 }
-                self.run_pending_calendar_load(cx);
-                self.load_work_hours(cx);
-                self.load_categories(cx);
                 self.resend_outbox(cx);
-                self.refresh_scheduled(cx);
-                self.refresh_translation_settings(cx);
-                self.refresh_recording_policy(cx);
-                self.refresh_messaging_policy(cx);
-                self.refresh_sound_settings(cx);
-                self.refresh_chat_settings(cx);
-                let waiting = self.directory.waiting_presence_ids();
-                self.request_presence(waiting, cx);
-                self.watch_followed_presence(cx);
-                self.refresh_own_status(cx);
+                // The Matrix MVP has chats only: Outlook calendar, presence, Copilot, translation,
+                // scheduling, sound/chat settings and agents all talk to Teams services.
+                if !self.mode.matrix {
+                    crate::agent_api::engine_ready(self.engine.clone().expect("engine just set"), cx);
+                    self.run_pending_calendar_load(cx);
+                    self.load_work_hours(cx);
+                    self.load_categories(cx);
+                    self.refresh_scheduled(cx);
+                    self.refresh_translation_settings(cx);
+                    self.refresh_recording_policy(cx);
+                    self.refresh_messaging_policy(cx);
+                    self.refresh_sound_settings(cx);
+                    self.refresh_chat_settings(cx);
+                    let waiting = self.directory.waiting_presence_ids();
+                    self.request_presence(waiting, cx);
+                    self.watch_followed_presence(cx);
+                    self.refresh_own_status(cx);
+                }
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::Core(CoreEvent::SidebarChanged) => self.reload_sidebar_after_sync(cx),
@@ -2651,7 +2777,7 @@ mod tests {
                 session::SessionConfig::default(),
             ))
             .unwrap();
-        Arc::new(teams_core::SyncEngine::new(
+        Arc::new(teams_core::SyncEngine::new_dyn(
             graph::Graph::new(session),
             store,
         ))
@@ -2677,7 +2803,9 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let engine = offline_engine(store.clone());
         let mut state = AppState::new(store, Mode::default());
-        state.personal_session = Some(engine.remote().session().clone());
+        state.personal_session = Some(
+            crate::backend::teams_session(&engine).expect("offline engine is a Teams engine"),
+        );
         assert!(state.custom_emoji_engine(Instant::now()).is_none());
         assert!(!state.custom_emoji_loading());
     }

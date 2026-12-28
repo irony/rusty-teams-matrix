@@ -126,7 +126,7 @@ impl DirectoryCache {
     }
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Directory search, answers are cached in memory for five minutes per query.
     pub async fn search_people(&self, query: &str) -> Result<Vec<User>> {
         let key = query.trim().to_lowercase();

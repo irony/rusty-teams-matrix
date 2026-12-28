@@ -73,7 +73,7 @@ impl Presence {
     }
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub fn presence(&self, user_id: &str) -> Option<Presence> {
         self.presences
             .lock()

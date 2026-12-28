@@ -14,7 +14,7 @@ const MAX_PAGE_SIZE: usize = 200;
 const MAX_GROUPS: usize = 10;
 const MAX_IN_FLIGHT: usize = 3;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Graph reports reactions without their skin tone; Teams reads the chat service
     /// `emotions`, so the records take theirs from there. Failures keep the Graph reactions.
     pub(crate) async fn apply_chat_emotions(

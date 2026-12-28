@@ -76,7 +76,7 @@ fn departed_partner_id<'a>(chat: &'a Chat, my_user_id: &str) -> Option<&'a str> 
     (partner.name() == UNKNOWN_USER_NAME).then_some(partner.user_id.as_deref()?)
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub(crate) async fn resolve_bot_partners(&self, chats: &[Chat], my_user_id: &str) {
         let unknown = self.bot_partners().unknown_ids(chats, my_user_id);
         self.fetch_bot_profiles(&unknown).await;

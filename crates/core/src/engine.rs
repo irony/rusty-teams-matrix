@@ -114,8 +114,8 @@ pub(crate) enum Conversation {
     Channel { team_id: String },
 }
 
-pub struct SyncEngine<R: Remote = Graph> {
-    pub(crate) remote: R,
+pub struct SyncEngine<R: Remote + ?Sized = Graph> {
+    pub(crate) remote: Arc<R>,
     pub(crate) store: Arc<Store>,
     pub(crate) config: SyncConfig,
     pub(crate) events: broadcast::Sender<CoreEvent>,
@@ -172,6 +172,26 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub fn with_config(remote: R, store: Arc<Store>, config: SyncConfig) -> Self {
+        Self::from_arc(Arc::new(remote), store, config)
+    }
+}
+
+impl SyncEngine<dyn Remote> {
+    pub fn new_dyn<T: Remote + 'static>(remote: T, store: Arc<Store>) -> SyncEngine<dyn Remote> {
+        Self::with_config_dyn(remote, store, SyncConfig::default())
+    }
+
+    pub fn with_config_dyn<T: Remote + 'static>(
+        remote: T,
+        store: Arc<Store>,
+        config: SyncConfig,
+    ) -> SyncEngine<dyn Remote> {
+        Self::from_arc(Arc::new(remote), store, config)
+    }
+}
+
+impl<R: Remote + ?Sized> SyncEngine<R> {
+    fn from_arc(remote: Arc<R>, store: Arc<Store>, config: SyncConfig) -> Self {
         let chat_paging = Mutex::new(crate::sidebar_sync::stored_chat_paging(&store));
         SyncEngine {
             remote,
@@ -223,7 +243,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub fn remote(&self) -> &R {
-        &self.remote
+        self.remote.as_ref()
     }
 
     pub fn sidebar(&self) -> Result<Sidebar> {

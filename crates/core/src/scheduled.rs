@@ -7,7 +7,7 @@ use crate::remote::Remote;
 
 pub const NOTES_CHAT_ID: &str = "48:notes";
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn schedule_message(
         &self,
         conversation_id: &str,

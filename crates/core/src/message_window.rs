@@ -18,7 +18,7 @@ pub struct WindowPage {
     pub newest: Option<DateTime<Utc>>,
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn fetch_chat_message(
         &self,
         chat_id: &str,

@@ -4,7 +4,7 @@ use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::remote::Remote;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn channel_library_root(&self, channel_id: &str) -> Result<DriveEntry> {
         let Conversation::Channel { team_id } = self.resolve(channel_id).await? else {
             return Err(Error::Unsupported("a library for a chat"));

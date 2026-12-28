@@ -64,7 +64,7 @@ fn needs_messages(record: &ChatRecord) -> bool {
         && !record.last_message_deleted
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Graph `/me/chats` leaves the notes chat out; chatsvc lists it like Teams reads it.
     pub(crate) async fn refresh_notes_chat(
         &self,

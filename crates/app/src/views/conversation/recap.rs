@@ -32,6 +32,7 @@ const SEARCH_PLACEHOLDER: &str = "conversation.recap.search_transcript";
 const RECORDING_EXTENSION: &str = "mp4";
 const EXPIRY_OCCURRENCES: usize = 3;
 const EXPIRY_CACHE_PREFIX: &str = "recording_expiry/";
+const NO_TEAMS_RECAP: &str = "recordings are not available on this backend";
 
 pub(super) fn search_input(
     window: &mut Window,
@@ -213,10 +214,12 @@ impl ConversationView {
         }
         let generation = self.recap.generation;
         let walked_id = conversation_id.clone();
+        let Some(session) = crate::backend::teams_session(&engine) else {
+            self.recap.listing = Load::Failed(NO_TEAMS_RECAP.to_owned());
+            return;
+        };
         let (receiver, task) = runtime::spawn_abortable(async move {
-            Recap::new(engine.remote().session())
-                .occurrences(&walked_id)
-                .await
+            Recap::new(&session).occurrences(&walked_id).await
         });
         self.recap.listing_task = Some(task);
         cx.spawn(async move |this, cx| {
@@ -268,8 +271,11 @@ impl ConversationView {
         if newest.is_empty() {
             return;
         }
+        let Some(session) = crate::backend::teams_session(&engine) else {
+            return;
+        };
         let receiver = runtime::spawn(async move {
-            let recap = Recap::new(engine.remote().session());
+            let recap = Recap::new(&session);
             let mut found = Vec::new();
             for occurrence in newest {
                 if let Ok(details) = recap.details(&occurrence).await {
@@ -385,15 +391,17 @@ impl ConversationView {
         };
         let attendance_engine = engine.clone();
         let loaded = runtime::spawn(async move {
-            let recap = Recap::new(engine.remote().session());
+            let session = crate::backend::teams_session(&engine)
+                .ok_or(chatsvc::TranscriptError::NoRecording)?;
+            let recap = Recap::new(&session);
             let details = recap.details(&occurrence).await?;
             let transcript = recap.transcript(&details).await.ok();
             Ok::<_, chatsvc::TranscriptError>((details, transcript))
         });
         let attendance = runtime::spawn(async move {
-            Recap::new(attendance_engine.remote().session())
-                .attendance(&conversation_id)
-                .await
+            let session = crate::backend::teams_session(&attendance_engine)
+                .ok_or(chatsvc::TranscriptError::NoRecording)?;
+            Recap::new(&session).attendance(&conversation_id).await
         });
         cx.spawn(async move |this, cx| {
             let loaded = match loaded.await {
@@ -597,10 +605,24 @@ impl ConversationView {
         let Some(engine) = engine else {
             return;
         };
+        let Some(session) = crate::backend::teams_session(&engine) else {
+            let receiver = runtime::spawn(async {
+                Err::<(), chatsvc::TranscriptError>(chatsvc::TranscriptError::NoRecording)
+            });
+            cx.spawn(async move |this, cx| {
+                let outcome = match receiver.await {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(error)) => Err(short_error(&error)),
+                    Err(error) => Err(short_error(&error)),
+                };
+                this.update(cx, |this, cx| this.finish_delete(&occurrence, outcome, cx))
+                    .ok();
+            })
+            .detach();
+            return;
+        };
         let receiver = runtime::spawn(async move {
-            Recap::new(engine.remote().session())
-                .delete_recording(&details)
-                .await
+            Recap::new(&session).delete_recording(&details).await
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
@@ -753,7 +775,9 @@ async fn save_download(
 ) -> Result<PathBuf, String> {
     match download {
         RecapDownload::Transcript(format) => {
-            let bytes = Recap::new(engine.remote().session())
+            let session = crate::backend::teams_session(engine)
+                .ok_or_else(|| NO_TEAMS_RECAP.to_owned())?;
+            let bytes = Recap::new(&session)
                 .transcript_file(details, format)
                 .await
                 .map_err(|error| short_error(&error))?;

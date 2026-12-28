@@ -236,6 +236,14 @@ impl AppState {
     pub fn connection_banner_text(&self) -> Option<BannerText> {
         let kind = self.connection_banner.visible()?;
         let mut banner = banner_text(kind, self.last_sync);
+        if self.mode.matrix && kind == BannerKind::SignIn {
+            return Some(BannerText {
+                text: app_base::ui_locale::tr("auth.banner.matrix_token"),
+                detail: None,
+                action: Some(app_base::ui_locale::tr("auth.sign_in")),
+                leave: None,
+            });
+        }
         if let Some(detail) = sign_in_page_detail(kind, self.sign_in_host.as_deref()) {
             banner.detail = Some(detail);
         }

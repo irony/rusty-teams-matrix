@@ -6,7 +6,7 @@ mod team_keys;
 use crate::i18n::{tr, tr_with};
 use std::sync::Arc;
 
-use gpui_kit::component::{elevation, h_flex, v_flex};
+use gpui_kit::component::{WindowExt as _, elevation, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::actions::{NewChat, OpenSwitcher, ReplyToHovered, ToggleCallMute};
@@ -24,6 +24,7 @@ use super::downloads_dialog::downloads_button;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
 use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
+use super::matrix_sign_in_dialog::open_matrix_sign_in_dialog;
 use super::notice_toast::NoticeToasts;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
@@ -535,6 +536,25 @@ impl AppShell {
         let conversation = cx.new(|cx| ConversationView::new(state.clone(), window, cx));
         let subscription =
             cx.subscribe_in(&state, window, |this, _, event: &AppEvent, window, cx| {
+                if matches!(event, AppEvent::Status) {
+                    let state_ref = this.state.read(cx);
+                    if state_ref.mode.matrix
+                        && state_ref.connection == crate::backend::ConnectionState::LoginRequired
+                        && !state_ref.matrix_sign_in_submitting
+                    {
+                        let homeserver = if state_ref.matrix_homeserver.is_empty() {
+                            crate::backend::MATRIX_DEFAULT_HOMESERVER.to_owned()
+                        } else {
+                            state_ref.matrix_homeserver.clone()
+                        };
+                        let has_active = window.has_active_dialog(cx);
+                        if !has_active {
+                            let state = this.state.clone();
+                            state.update(cx, |state, cx| state.begin_matrix_sign_in(homeserver.clone(), cx));
+                            open_matrix_sign_in_dialog(state, homeserver, window, cx);
+                        }
+                    }
+                }
                 if matches!(event, AppEvent::Sidebar | AppEvent::Status) {
                     this.apply_open_target(cx);
                 }
@@ -1420,7 +1440,7 @@ impl AppShell {
                 browser_sign_in: &state.browser_sign_in,
                 has_chats: !state.sidebar.chats.is_empty() || !state.sidebar.teams.is_empty(),
                 synced: state.last_sync.is_some(),
-                demo: state.mode.demo,
+                demo: state.mode.demo || state.mode.matrix,
                 opening,
                 sign_in_host: state.sign_in_host.as_deref(),
             });
@@ -1627,7 +1647,18 @@ impl Render for AppShell {
                 render_connection_banner(
                     banner,
                     rail_space(window_width),
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
+                        let matrix = this.state.read(cx).mode.matrix;
+                        if matrix {
+                            let homeserver = this.state.read(cx).matrix_homeserver.clone();
+                            let homeserver = if homeserver.is_empty() {
+                                crate::backend::MATRIX_DEFAULT_HOMESERVER.to_owned()
+                            } else {
+                                homeserver
+                            };
+                            open_matrix_sign_in_dialog(this.state.clone(), homeserver, window, cx);
+                            return;
+                        }
                         this.state.update(cx, |state, _| {
                             #[cfg(any(target_os = "linux", target_os = "macos"))]
                             {

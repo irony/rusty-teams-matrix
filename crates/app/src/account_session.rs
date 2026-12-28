@@ -63,7 +63,13 @@ impl AccountSession {
         // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
         // for an email before opening any browser/backend.
         let mut needs_email_prompt = false;
-        let account_context = if arguments.demo {
+        let account_context = if arguments.matrix {
+            // Matrix has its own backend and cache; no Teams browser profile or email prompt.
+            AccountContext {
+                context: TeamsContext::Work,
+                account_key: String::new(),
+            }
+        } else if arguments.demo {
             AccountContext {
                 context: if arguments.demo_personal {
                     TeamsContext::Personal
@@ -113,7 +119,8 @@ impl AccountSession {
             demo_sync: arguments.demo_sync,
             context,
             needs_email_prompt,
-            demo_downloads: true,
+            demo_downloads: !arguments.matrix,
+            matrix: arguments.matrix,
         };
         #[cfg(windows)]
         if arguments.demo {
@@ -122,7 +129,7 @@ impl AccountSession {
                 true,
             );
         }
-        let mut orgs = if arguments.demo || context == TeamsContext::Personal {
+        let mut orgs = if arguments.demo || arguments.matrix || context == TeamsContext::Personal {
             Orgs::default()
         } else {
             Orgs::path(&account)
@@ -141,9 +148,13 @@ impl AccountSession {
             store
         } else {
             let path = arguments.database.clone().unwrap_or_else(|| {
-                let file = match context {
-                    TeamsContext::Personal => account_context.database_file_name(),
-                    TeamsContext::Work => app_base::orgs::HOME_DATABASE.to_owned(),
+                let file = if arguments.matrix {
+                    crate::backend::MATRIX_DATABASE.to_owned()
+                } else {
+                    match context {
+                        TeamsContext::Personal => account_context.database_file_name(),
+                        TeamsContext::Work => app_base::orgs::HOME_DATABASE.to_owned(),
+                    }
                 };
                 data_path(&account, &file)
             });
@@ -178,6 +189,10 @@ impl AccountSession {
         #[cfg(windows)] sign_in_title: String,
     ) {
         if self.mode.demo || self.mode.needs_email_prompt {
+            return;
+        }
+        if arguments.matrix {
+            self.start_matrix(arguments);
             return;
         }
         let (ui_events, receiver) = mpsc::unbounded_channel();
@@ -218,6 +233,66 @@ impl AccountSession {
             while let Some(event) = backend_events.recv().await {
                 if ui_events.send(event).is_err() {
                     break;
+                }
+            }
+        });
+        self.events = Some(receiver);
+    }
+
+    /// Starts the Matrix backend: no browser, no Teams session. A missing or invalid token or
+    /// homeserver sends a connection state so the banner explains it instead of panicking.
+    /// Matrix startup: use a saved keyring session when present. Otherwise the shell opens
+    /// the in-app sign-in dialog once the window exists.
+    fn start_matrix(&mut self, arguments: &Arguments) {
+        let homeserver = arguments
+            .matrix_homeserver
+            .clone()
+            .unwrap_or_else(|| backend::MATRIX_DEFAULT_HOMESERVER.to_owned());
+        let (ui_events, receiver) = mpsc::unbounded_channel();
+        if backend::matrix_access_token().is_some() {
+            // Explicit environment token wins over the saved session for scripted/demo use.
+            let account = self.account.clone();
+            let store = self.store.clone();
+            let image_dir = backend::image_directory(&account);
+            let sender = ui_events.clone();
+            app_base::runtime::handle().spawn(async move {
+                let result = match backend::matrix_client(&homeserver) {
+                    Ok(client) => backend::validate_matrix_session(client).await,
+                    Err(message) => Err(backend::ConnectionState::Failed(message)),
+                };
+                match result {
+                    Ok(client) => {
+                        let mut backend_events = backend::start_matrix(store, client, image_dir);
+                        while let Some(event) = backend_events.recv().await {
+                            if sender.send(event).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(state) => {
+                        let _ = sender.send(BackendEvent::Connection(state));
+                    }
+                }
+            });
+            self.events = Some(receiver);
+            return;
+        }
+        let account = self.account.clone();
+        let store = self.store.clone();
+        let image_dir = backend::image_directory(&account);
+        let sender = ui_events.clone();
+        app_base::runtime::handle().spawn(async move {
+            match crate::backend::load_saved_matrix_client(&account, &homeserver).await {
+                Ok(client) => {
+                    let mut backend_events = backend::start_matrix(store, client, image_dir);
+                    while let Some(event) = backend_events.recv().await {
+                        if sender.send(event).is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(state) => {
+                    let _ = sender.send(BackendEvent::Connection(state));
                 }
             }
         });

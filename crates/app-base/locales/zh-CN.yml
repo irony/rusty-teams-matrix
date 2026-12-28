@@ -1254,11 +1254,17 @@ auth:
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
     sign_in: 需要登录。请在已打开的浏览器窗口中登录 Teams。
+    matrix_token: "Matrix sign-in required. Set RUSTY_TEAMS_MATRIX_TOKEN with a session token from Element and restart."
     back_to_org: "返回 %{name}"
     personal_account_unsupported: 尚不支持个人 Microsoft 帐户。请使用工作或学校帐户登录。应用每分钟会重新检查一次。
     live_unavailable: 实时更新不可用
     last_synced: "上次同步时间：%{time}"
     sign_in_page: "登录页面：%{host}"
+  matrix_sign_in:
+    title: "登录 Matrix"
+    hint: "粘贴 Element 中的 Matrix 访问令牌。它将保存在系统钥匙串中。"
+    token_placeholder: "访问令牌"
+    token_hint: "在 Element 中查看或复制令牌，然后粘贴到此处。"
   email_prompt:
     title: 登录 Teams
     hint: 请输入电子邮件地址，以便应用区分工作或学校帐户与个人帐户。
@@ -2679,6 +2685,7 @@ errors:
     picture_unreadable: "无法读取图片"
     picture_too_big_to_shrink: "无法将图片缩小到所需大小"
     posted_without_banner: "已发布，但不含公告横幅"
+    backend: "%{message}"
     stale_older_link: "获取更早聊天记录的链接已失效"
   chatsvc:
     unexpected_answer: "服务返回了意外响应：%{error}"

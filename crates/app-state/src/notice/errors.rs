@@ -60,6 +60,7 @@ pub fn describe_core(error: &teams_core::Error) -> String {
         },
         Error::PostedWithoutBanner => tr("errors.core.posted_without_banner"),
         Error::StaleOlderLink => tr("errors.core.stale_older_link"),
+        Error::Backend(message) => tr_with("errors.core.backend", &[("message", message)]),
     }
 }
 

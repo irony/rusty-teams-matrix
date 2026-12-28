@@ -64,6 +64,7 @@ const WINDOW_MIN_WIDTH: f32 = 640.;
 const WINDOW_MIN_HEIGHT: f32 = 480.;
 const ENDPOINT_UNREGISTER_TIMEOUT: Duration = Duration::from_millis(800);
 const SINGLE_INSTANCE_NAME: &str = "rusty-teams";
+const MATRIX_SINGLE_INSTANCE_NAME: &str = "rusty-teams-matrix";
 
 #[derive(Default)]
 struct Arguments {
@@ -72,6 +73,11 @@ struct Arguments {
     demo_personal: bool,
     /// Live personal Teams Free path (`teams.live.com`).
     personal: bool,
+    /// A Matrix homeserver backend instead of Teams (`--matrix`). The access token comes from
+    /// `RUSTY_TEAMS_MATRIX_TOKEN` (or `MATRIX_ACCESS_TOKEN`), never from the command line.
+    matrix: bool,
+    /// `--matrix-homeserver URL`; defaults to `https://matrix.berget.ai`.
+    matrix_homeserver: Option<String>,
     account: Option<String>,
     read_only: bool,
     database: Option<PathBuf>,
@@ -85,6 +91,17 @@ struct Arguments {
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
     open_link: Option<String>,
+}
+
+fn matrix_homeserver(
+    input: &mut impl Iterator<Item = String>,
+    arguments: &mut Arguments,
+) -> Result<(), String> {
+    let value = input
+        .next()
+        .ok_or_else(|| "--matrix-homeserver needs a URL".to_owned())?;
+    arguments.matrix_homeserver = Some(state::backend::validate_matrix_homeserver(&value)?);
+    Ok(())
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -105,6 +122,8 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                 arguments.demo_personal = true;
             }
             "--personal" => arguments.personal = true,
+            "--matrix" => arguments.matrix = true,
+            "--matrix-homeserver" => matrix_homeserver(&mut input, &mut arguments)?,
             store::account::ACCOUNT_FLAG => {
                 arguments.account = Some(input.next().unwrap_or_default())
             }
@@ -161,6 +180,15 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
 }
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Teams and Matrix runs of the same account each get their own single-instance slot.
+fn single_instance_name(arguments: &Arguments) -> &'static str {
+    if arguments.matrix {
+        MATRIX_SINGLE_INSTANCE_NAME
+    } else {
+        SINGLE_INSTANCE_NAME
+    }
+}
 
 fn data_path(name: &str) -> PathBuf {
     store::account::process()
@@ -221,7 +249,7 @@ fn main() {
     let folder_move = (!arguments.demo
         && arguments.database.is_none()
         && std::env::var_os(updater::RELAUNCH_ENV).is_none()
-        && !single_instance::is_running(&store::account::process().scoped(SINGLE_INSTANCE_NAME)))
+        && !single_instance::is_running(&store::account::process().scoped(single_instance_name(&arguments))))
     .then(|| store::account::process().move_legacy_folders());
     session::ensure_crypto_provider();
     #[cfg(target_os = "linux")]
@@ -278,7 +306,7 @@ fn main() {
             })
             .unwrap_or_default();
         if single_instance::claim(
-            &store::account::process().scoped(SINGLE_INSTANCE_NAME),
+            &store::account::process().scoped(single_instance_name(&arguments)),
             relaunched,
             &command,
         ) == single_instance::Claim::Forwarded
@@ -586,5 +614,63 @@ mod tests {
         assert!(arguments.demo && arguments.read_only && arguments.autostart);
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
+    }
+
+    #[test]
+    fn matrix_is_off_by_default_and_on_with_the_flag() {
+        assert!(!parse(&[]).expect("parsed").matrix);
+        let arguments = parse(&["--matrix"]).expect("parsed");
+        assert!(arguments.matrix);
+        assert_eq!(arguments.matrix_homeserver, None);
+    }
+
+    #[test]
+    fn matrix_homeserver_defaults_to_the_berget_homeserver() {
+        assert_eq!(
+            state::backend::MATRIX_DEFAULT_HOMESERVER,
+            "https://matrix.berget.ai"
+        );
+        let arguments = parse(&["--matrix"]).expect("parsed");
+        let homeserver = arguments
+            .matrix_homeserver
+            .unwrap_or_else(|| state::backend::MATRIX_DEFAULT_HOMESERVER.to_owned());
+        assert_eq!(homeserver, "https://matrix.berget.ai");
+    }
+
+    #[test]
+    fn matrix_homeserver_is_validated() {
+        for accepted in [
+            "https://matrix.example.org",
+            "https://matrix.example.org/",
+            "http://127.0.0.1:8008",
+            "http://localhost:8008",
+        ] {
+            assert_eq!(
+                state::backend::validate_matrix_homeserver(accepted).as_deref(),
+                Ok(accepted.trim_end_matches('/')),
+                "{accepted}"
+            );
+            assert!(parse(&["--matrix", "--matrix-homeserver", accepted]).is_ok());
+        }
+        for rejected in [
+            "http://matrix.example.org",
+            "ftp://matrix.example.org",
+            "matrix.berget.ai",
+            "https://",
+        ] {
+            assert!(
+                state::backend::validate_matrix_homeserver(rejected).is_err(),
+                "{rejected}"
+            );
+            assert!(parse(&["--matrix-homeserver", rejected]).is_err());
+            assert!(parse(&["--matrix", "--matrix-homeserver", rejected]).is_err());
+        }
+        assert!(parse(&["--matrix", "--matrix-homeserver"]).is_err());
+    }
+
+    #[test]
+    fn a_matrix_token_is_never_a_parameter() {
+        assert!(parse(&["--matrix", "--token", "secret"]).is_err());
+        assert!(parse(&["--matrix", "--access-token", "secret"]).is_err());
     }
 }

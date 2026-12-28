@@ -27,8 +27,11 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let receiver =
-            crate::runtime::spawn(async move { engine.remote().master_categories().await });
+        // Outlook mailbox settings are a Teams/Graph feature; a non-Graph backend (Matrix) has none.
+        let Some(graph) = crate::backend::teams_graph(&engine) else {
+            return;
+        };
+        let receiver = crate::runtime::spawn(async move { graph.master_categories().await });
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else {
                 return;
@@ -94,7 +97,10 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let receiver = crate::runtime::spawn(async move { engine.remote().working_hours().await });
+        let Some(graph) = crate::backend::teams_graph(&engine) else {
+            return;
+        };
+        let receiver = crate::runtime::spawn(async move { graph.working_hours().await });
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else {
                 return;
@@ -139,6 +145,10 @@ impl AppState {
             self.revert_work_hours(previous, "no session".to_owned(), cx);
             return;
         };
+        let Some(graph) = crate::backend::teams_graph(&engine) else {
+            self.revert_work_hours(previous, "not an Outlook mailbox".to_owned(), cx);
+            return;
+        };
         let mailbox = MailboxWorkingHours {
             days: hours.days,
             start: hours.start,
@@ -147,7 +157,7 @@ impl AppState {
             locale: None,
         };
         let receiver =
-            crate::runtime::spawn(async move { engine.remote().set_working_hours(&mailbox).await });
+            crate::runtime::spawn(async move { graph.set_working_hours(&mailbox).await });
         cx.spawn(async move |this, cx| {
             let result = receiver
                 .await

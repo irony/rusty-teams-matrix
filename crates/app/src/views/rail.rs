@@ -271,7 +271,7 @@ impl Render for RailView {
                 any_unread_channel(&state.sidebar),
                 state.calendar_available(),
                 caps.teams_and_channels,
-                caps.calls(),
+                caps.calls() && !state.mode.matrix,
                 caps.mcp_agents,
             )
         };

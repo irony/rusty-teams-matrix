@@ -29,7 +29,7 @@ pub(crate) fn recent_deleted_channels(
         .collect()
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn create_channel(
         &self,
         team_id: &str,

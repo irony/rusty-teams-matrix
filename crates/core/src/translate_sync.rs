@@ -15,7 +15,7 @@ const STAMP_PAGE_SIZE: usize = 50;
 const MAX_STAMP_REPLY_THREADS: usize = 5;
 const STAMP_CACHE_MESSAGES: usize = 100;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn language_stamps(&self, conversation_id: &str) -> Result<Vec<MessageLanguage>> {
         let targets =
             match self.resolve(conversation_id).await? {

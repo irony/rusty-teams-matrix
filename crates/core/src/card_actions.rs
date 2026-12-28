@@ -45,7 +45,7 @@ pub struct DialogIdentity {
     pub tenant_id: String,
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Cached per conversation after the first successful lookup.
     pub async fn chat_apps(&self, conversation_id: &str) -> Result<Vec<ChatApp>> {
         if let Some(cached) = locked(&self.chat_apps).get(conversation_id) {

@@ -722,7 +722,7 @@ mod keys {
         typist.act(|_, cx| {
             app.update(cx, |state, cx| {
                 let engine =
-                    teams_core::SyncEngine::new(graph::Graph::new(session), state.store.clone())
+                    teams_core::SyncEngine::new_dyn(graph::Graph::new(session), state.store.clone())
                         .with_image_dir(cache.path(), 4096)
                         .unwrap();
                 state.engine = Some(Arc::new(engine));

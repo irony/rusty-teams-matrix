@@ -1254,11 +1254,17 @@ auth:
     reconnecting: "다시 연결 중..."
     offline: "Teams에 연결하는 동안 문제가 발생했습니다. 대화를 계속하려면 다시 연결하세요."
     sign_in: "로그인이 필요합니다. 열린 브라우저 창에서 Teams에 로그인하세요."
+    matrix_token: "Matrix sign-in required. Set RUSTY_TEAMS_MATRIX_TOKEN with a session token from Element and restart."
     back_to_org: "%{name}(으)로 돌아가기"
     personal_account_unsupported: "개인 Microsoft 계정은 아직 지원되지 않습니다. 회사 또는 학교 계정으로 로그인하세요. 앱이 1분마다 다시 확인합니다."
     live_unavailable: "실시간 업데이트를 사용할 수 없음"
     last_synced: "마지막 동기화: %{time}"
     sign_in_page: "로그인 페이지: %{host}"
+  matrix_sign_in:
+    title: "Matrix 로그인"
+    hint: "Element의 Matrix 액세스 토큰을 붙여넣으세요. 시스템 키링에 저장됩니다."
+    token_placeholder: "액세스 토큰"
+    token_hint: "Element에서 토큰을 확인하거나 복사한 뒤 여기에 붙여넣으세요."
   email_prompt:
     title: "Teams에 로그인"
     hint: "회사 또는 학교 계정인지 개인 계정인지 앱이 구분할 수 있도록 이메일을 입력하세요."
@@ -2679,6 +2685,7 @@ errors:
     picture_unreadable: "사진을 읽을 수 없습니다"
     picture_too_big_to_shrink: "사진을 충분히 작게 줄일 수 없습니다"
     posted_without_banner: "배너 없이 게시되었습니다"
+    backend: "%{message}"
     stale_older_link: "이전 채팅 기록 링크를 더 이상 사용할 수 없습니다"
   chatsvc:
     unexpected_answer: "예기치 않은 서비스 응답: %{error}"

@@ -1254,11 +1254,17 @@ auth:
     reconnecting: Yeniden bağlanılıyor...
     offline: Teams'e bağlanırken bir sorun oluştu. Konuşmaya devam etmek için yeniden bağlanın.
     sign_in: Oturum açmanız gerekiyor. Açılan tarayıcı penceresinde Teams'te oturum açın.
+    matrix_token: "Matrix sign-in required. Set RUSTY_TEAMS_MATRIX_TOKEN with a session token from Element and restart."
     back_to_org: "%{name} kuruluşuna dön"
     personal_account_unsupported: Kişisel Microsoft hesapları henüz desteklenmiyor. İş veya okul hesabıyla oturum açın. Uygulama dakikada bir yeniden kontrol eder.
     live_unavailable: Canlı güncellemeler kullanılamıyor
     last_synced: Son eşitleme %{time}
     sign_in_page: "Oturum açma sayfası: %{host}"
+  matrix_sign_in:
+    title: "Matrix’e giriş yap"
+    hint: "Element’den bir Matrix erişim belirteci yapıştırın. Sistem anahtar zincirinde saklanır."
+    token_placeholder: "Erişim belirteci"
+    token_hint: "Belirteci Element’te görüntüleyin veya kopyalayın, ardından buraya yapıştırın."
   email_prompt:
     title: Teams'te oturum açın
     hint: Uygulamanın iş veya okul hesabını kişisel hesaptan ayırt edebilmesi için e-posta adresinizi girin.
@@ -2679,6 +2685,7 @@ errors:
     picture_unreadable: resim okunamıyor
     picture_too_big_to_shrink: resim yeterince küçültülemiyor
     posted_without_banner: başlık resmi olmadan gönderildi
+    backend: "%{message}"
     stale_older_link: eski sohbet geçmişi bağlantısı artık kullanılamıyor
   chatsvc:
     unexpected_answer: "beklenmeyen hizmet yanıtı: %{error}"

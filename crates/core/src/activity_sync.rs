@@ -90,7 +90,7 @@ impl ActivityState {
     }
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// The server feed, stored for the Activity panel; its mentions feed the channel badges.
     pub(crate) async fn refresh_activity_feed(&self) -> Result<Vec<MentionActivity>> {
         let mut snapshot = self.remote.activity_feed().await?;

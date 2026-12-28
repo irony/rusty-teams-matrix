@@ -1,0 +1,31 @@
+[package]
+name = "matrix"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+chatsvc.workspace = true
+chrono.workspace = true
+graph.workspace = true
+percent-encoding.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query"] }
+serde.workspace = true
+serde_json.workspace = true
+store.workspace = true
+teams-core.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+chatsvc.workspace = true
+graph.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }

@@ -311,3 +311,11 @@ Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=danieldaeschle/rusty-teams&type=date&legend=bottom-right" />
  </picture>
 </a>
+
+## Matrix integration fork (experimental)
+
+This fork adds an experimental Matrix backend for selecting a Matrix homeserver instead of Microsoft Teams. Berget AI intends to connect it to `matrix.berget.ai`.
+
+Run with `cargo run -p app -- --matrix`. Use `--matrix-homeserver <URL>` to choose another homeserver. The default is `https://matrix.berget.ai`. The sign-in dialog accepts a Matrix access token from Element, validates it against `/account/whoami`, and stores it in the OS keyring. `RUSTY_TEAMS_MATRIX_TOKEN` and `MATRIX_ACCESS_TOKEN` remain available for scripted runs. The token should never be passed as a command-line argument.
+
+The current Matrix implementation is a chat-focused proof of concept. It supports joined rooms, recent and older history, sending and editing messages, reactions, typing notifications, and read receipts. End-to-end encryption, media upload, threads, spaces, calls, calendar, and Matrix OIDC/SSO inside the app are not implemented. Contributions are welcome; please keep tests free of real account data and tokens.

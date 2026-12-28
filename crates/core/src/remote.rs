@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use async_trait::async_trait;
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
@@ -60,8 +61,12 @@ pub struct ChatsPage {
     pub next_link: Option<String>,
 }
 
-#[allow(async_fn_in_trait)]
-pub trait Remote {
+#[async_trait]
+pub trait Remote: Send + Sync {
+    fn as_graph(&self) -> Option<&Graph> {
+        None
+    }
+
     async fn me(&self) -> Result<User>;
     async fn chats_page(&self, top: usize) -> Result<ChatsPage>;
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage>;
@@ -694,7 +699,12 @@ pub trait Remote {
     }
 }
 
+#[async_trait]
 impl Remote for Graph {
+    fn as_graph(&self) -> Option<&Graph> {
+        Some(self)
+    }
+
     async fn me(&self) -> Result<User> {
         Ok(Graph::me(self).await?)
     }

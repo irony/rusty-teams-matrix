@@ -36,7 +36,7 @@ pub(crate) struct TeamsRefresh {
     failed: usize,
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn refresh_sidebar(&self) -> Result<SidebarSummary> {
         self.refresh_sidebar_with(false).await
     }

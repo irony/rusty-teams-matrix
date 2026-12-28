@@ -23,7 +23,7 @@ pub fn store_chat_settings(store: &Store, document: &ChatSettingsDocument) -> Re
     Ok(store.set_meta(META_CHAT_SETTINGS, &document.to_text())?)
 }
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn refresh_chat_settings(&self) -> Result<ChatSettingsDocument> {
         let document = self.remote.chat_settings().await?;
         store_chat_settings(&self.store, &document)?;

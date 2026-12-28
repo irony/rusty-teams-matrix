@@ -35,7 +35,7 @@ struct LineAsked {
 
 type LinesAsked = HashMap<String, LineAsked>;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// Listed chats whose line was never known (a call or an event last, a body the listing cannot
     /// read, never opened) get it from their newest messages without being opened: first from the
     /// cache, else from one page of the newest messages, one chat at a time with `pause` after each

@@ -1254,11 +1254,17 @@ auth:
     reconnecting: Ponowne łączenie...
     offline: Podczas łączenia z Teams coś poszło nie tak. Połącz ponownie, aby kontynuować rozmowę.
     sign_in: Wymagane logowanie. Zaloguj się do Teams w otwartym oknie przeglądarki.
+    matrix_token: "Matrix sign-in required. Set RUSTY_TEAMS_MATRIX_TOKEN with a session token from Element and restart."
     back_to_org: "Wróć do %{name}"
     personal_account_unsupported: Osobiste konta Microsoft nie są jeszcze obsługiwane. Zaloguj się kontem służbowym lub szkolnym. Aplikacja sprawdza ponownie co minutę.
     live_unavailable: Aktualizacje na żywo są niedostępne
     last_synced: "Ostatnia synchronizacja: %{time}"
     sign_in_page: "Strona logowania: %{host}"
+  matrix_sign_in:
+    title: "Zaloguj się do Matrix"
+    hint: "Wklej token dostępu Matrix z Element. Zostanie zapisany w pęku kluczy systemu."
+    token_placeholder: "Token dostępu"
+    token_hint: "Pokaż lub skopiuj token z Element, a następnie wklej go tutaj."
   email_prompt:
     title: Zaloguj się do Teams
     hint: Podaj adres e-mail, aby aplikacja odróżniła konto służbowe lub szkolne od osobistego.
@@ -2679,6 +2685,7 @@ errors:
     picture_unreadable: "nie można odczytać obrazu"
     picture_too_big_to_shrink: "nie można wystarczająco zmniejszyć obrazu"
     posted_without_banner: "opublikowano bez banera"
+    backend: "%{message}"
     stale_older_link: "link do starszej historii czatu nie jest już aktualny"
   chatsvc:
     unexpected_answer: "nieoczekiwana odpowiedź usługi: %{error}"

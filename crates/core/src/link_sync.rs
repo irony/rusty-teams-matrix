@@ -11,7 +11,7 @@ use crate::remote::Remote;
 const LINKS_PAGE_SIZE: usize = 50;
 const MAX_REPLY_THREADS: usize = 5;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     /// `None` when the page has no title and no image, or the link is not public.
     pub async fn link_preview_for(&self, url: &str) -> Result<Option<LinkPreview>> {
         if !is_public_link(url) {

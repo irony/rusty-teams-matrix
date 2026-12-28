@@ -73,6 +73,7 @@ mod last_views;
 pub mod lightbox;
 pub mod link_preview;
 pub mod manage_team_page;
+pub mod matrix_sign_in_dialog;
 pub mod meeting_proposal_card;
 pub mod message_actions;
 pub mod message_appear;

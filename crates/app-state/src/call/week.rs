@@ -382,13 +382,15 @@ impl AppState {
             // The sources do not depend on each other, so fetch them together: a load takes
             // as long as the slowest source, not the sum. A fetch that refreshes account data
             // works on its own copy and merges only its own part back.
+            let teams_session = crate::backend::teams_session(&engine);
             let outlook = async {
                 if !accounts.outlook_selected {
                     return None;
                 }
-                let result = Calendar::new(engine.remote().session())
-                    .calendar_view(from, to)
-                    .await;
+                let Some(session) = teams_session.clone() else {
+                    return None;
+                };
+                let result = Calendar::new(&session).calendar_view(from, to).await;
                 Some(
                     result
                         .map(|events| (events, Vec::new()))
@@ -445,7 +447,8 @@ impl AppState {
             // The mailbox's other calendars and the group calendars, read through Graph.
             // Refusals for lack of permission stay out of the failures.
             let other_outlook = async {
-                let calendar = Calendar::new(engine.remote().session());
+                let session = teams_session.clone()?;
+                let calendar = Calendar::new(&session);
                 let (events, failure) = crate::outlook_calendar_sync::fetch_other_outlook_events(
                     &calendar, &store, from, to,
                 )

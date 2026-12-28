@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use chatsvc::ConversationRef;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use graph::{
@@ -220,6 +221,7 @@ impl Fake {
         ChatsPage { items, next_link }
     }
 }
+#[async_trait]
 impl Remote for Handle {
     async fn server_suggestions(
         &self,

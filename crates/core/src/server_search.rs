@@ -6,7 +6,7 @@ use crate::engine::SyncEngine;
 use crate::error::Result;
 use crate::remote::Remote;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn server_search_init(&self, search_session: &SearchSession) -> Result<()> {
         let identity = self.search_identity().await?;
         self.remote

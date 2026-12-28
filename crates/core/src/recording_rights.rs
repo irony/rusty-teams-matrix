@@ -4,7 +4,7 @@ use crate::engine::SyncEngine;
 use crate::error::Result;
 use crate::remote::Remote;
 
-impl<R: Remote> SyncEngine<R> {
+impl<R: Remote + ?Sized> SyncEngine<R> {
     pub async fn recording_policy(&self) -> Result<RecordingPolicy> {
         self.remote.recording_policy().await
     }

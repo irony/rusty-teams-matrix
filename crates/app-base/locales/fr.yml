@@ -1254,11 +1254,17 @@ auth:
     reconnecting: Reconnexion…
     offline: Un problème est survenu lors de la connexion à Teams. Reconnectez-vous pour continuer.
     sign_in: "Connexion requise. Connectez-vous à Teams dans la fenêtre de navigateur qui s'est ouverte."
+    matrix_token: "Matrix sign-in required. Set RUSTY_TEAMS_MATRIX_TOKEN with a session token from Element and restart."
     back_to_org: "Retour à %{name}"
     personal_account_unsupported: "Les comptes Microsoft personnels ne sont pas encore pris en charge. Connectez-vous avec un compte professionnel ou scolaire. L'application vérifie à nouveau une fois par minute."
     live_unavailable: Mises à jour en direct indisponibles
     last_synced: "Dernière synchronisation %{time}"
     sign_in_page: "Page de connexion : %{host}"
+  matrix_sign_in:
+    title: "Se connecter à Matrix"
+    hint: "Collez un jeton d’accès Matrix depuis Element. Il est stocké dans le trousseau de votre système."
+    token_placeholder: "Jeton d’accès"
+    token_hint: "Affichez ou copiez le jeton depuis Element, puis collez-le ici."
   email_prompt:
     title: Se connecter à Teams
     hint: "Saisissez votre adresse e-mail pour que l'application distingue un compte professionnel ou scolaire d'un compte personnel."
@@ -2679,6 +2685,7 @@ errors:
     picture_unreadable: "l'image est illisible"
     picture_too_big_to_shrink: "l'image ne peut pas être suffisamment réduite"
     posted_without_banner: "publié sans la bannière"
+    backend: "%{message}"
     stale_older_link: "le lien vers l'historique plus ancien de la conversation n'est plus utilisable"
   chatsvc:
     unexpected_answer: "réponse inattendue du service : %{error}"
