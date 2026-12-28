@@ -1262,9 +1262,8 @@ auth:
     sign_in_page: "Strona logowania: %{host}"
   matrix_sign_in:
     title: "Zaloguj się do Matrix"
-    hint: "Wklej token dostępu Matrix z Element. Zostanie zapisany w pęku kluczy systemu."
-    token_placeholder: "Token dostępu"
-    token_hint: "Pokaż lub skopiuj token z Element, a następnie wklej go tutaj."
+    hint: "Kontynuuj w przeglądarce, aby zalogować się na konto Matrix. Tokeny sesji są przechowywane bezpiecznie w pęku kluczy systemu."
+    continue: "Kontynuuj w przeglądarce"
   email_prompt:
     title: Zaloguj się do Teams
     hint: Podaj adres e-mail, aby aplikacja odróżniła konto służbowe lub szkolne od osobistego.

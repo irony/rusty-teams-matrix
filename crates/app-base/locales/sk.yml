@@ -1262,9 +1262,8 @@ auth:
     sign_in_page: "Prihlasovacia stránka: %{host}"
   matrix_sign_in:
     title: "Prihlásiť sa do Matrix"
-    hint: "Vložte prístupový token Matrix z Element. Uloží sa do systémového kľúčenky."
-    token_placeholder: "Prístupový token"
-    token_hint: "Token zobrazte alebo skopírujte v Element a vložte ho sem."
+    hint: "Pokračujte v prehliadači a prihláste sa do účtu Matrix. Tokeny relácie sa bezpečne uložia do systémového kľúčenky."
+    continue: "Pokračovať v prehliadači"
   email_prompt:
     title: Prihlásiť sa do Teams
     hint: Zadajte e-mail, aby aplikácia rozlíšila pracovný alebo školský účet od osobného.

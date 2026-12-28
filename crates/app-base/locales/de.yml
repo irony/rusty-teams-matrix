@@ -1262,9 +1262,8 @@ auth:
     sign_in_page: "Anmeldeseite: %{host}"
   matrix_sign_in:
     title: "Bei Matrix anmelden"
-    hint: "Füge ein Matrix-Zugriffstoken aus Element ein. Es wird im Schlüsselbund des Systems gespeichert."
-    token_placeholder: "Zugriffstoken"
-    token_hint: "Zugriffstoken in Element anzeigen oder kopieren und hier einfügen."
+    hint: "Fahre im Browser fort, um dich mit deinem Matrix-Konto anzumelden. Deine Sitzungstoken werden sicher im Schlüsselbund gespeichert."
+    continue: "Im Browser fortfahren"
   email_prompt:
     title: Bei Teams anmelden
     hint: Gib deine E-Mail-Adresse ein, damit die App ein Arbeits- oder Schulkonto von einem persönlichen Konto unterscheiden kann.

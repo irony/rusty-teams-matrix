@@ -17,9 +17,9 @@ use url::Url;
 use crate::error::MatrixError;
 use crate::mapping::RelatesTo;
 use crate::model::{
-    CreateRoomResponse, JoinedRoom, JoinedRoomsResponse, LoginFlowsResponse, LoginResponse,
-    MatrixMember, MatrixRoomSnapshot, MatrixSyncResponse, MessagesResponse, ProfileResponse,
-    RoomEvent, SendResponse, WhoamiResponse,
+    AuthMetadata, ClientRegistrationResponse, CreateRoomResponse, JoinedRoom, JoinedRoomsResponse,
+    LoginFlowsResponse, LoginResponse, MatrixMember, MatrixRoomSnapshot, MatrixSyncResponse,
+    MessagesResponse, OAuthTokenResponse, ProfileResponse, RoomEvent, SendResponse, WhoamiResponse,
 };
 
 pub const DEFAULT_HOMESERVER: &str = "https://matrix.berget.ai";
@@ -28,6 +28,8 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A sync page is the complete newest window; `/messages` is used for older history only.
 pub const FIRST_SYNC_TIMELINE_LIMIT: usize = 50;
+/// MAS' native public client used for the Authorization Code + PKCE flow.
+pub const MATRIX_CLIENT_ID: &str = "01MAXZN6QVCVDDVFXCAH14TZRW";
 
 /// How the client talks to its homeserver.
 ///
@@ -601,6 +603,121 @@ impl MatrixClient {
     pub async fn login_flows(&self) -> Result<LoginFlowsResponse, MatrixError> {
         self.send_deserialized(Method::GET, "/_matrix/client/v3/login", None)
             .await
+    }
+
+    /// `GET /_matrix/client/v1/auth_metadata`: delegated OIDC/MAS endpoints.
+    pub async fn auth_metadata(&self) -> Result<AuthMetadata, MatrixError> {
+        self.send_deserialized(Method::GET, "/_matrix/client/v1/auth_metadata", None)
+            .await
+    }
+
+    /// `POST /oauth2/token`: exchanges an authorization code (with PKCE verifier) for
+    /// Matrix access and refresh tokens. The returned access token is sent as Bearer.
+    pub async fn exchange_oauth_code(
+        &self,
+        metadata: &AuthMetadata,
+        client_id: &str,
+        redirect_uri: &str,
+        code: &str,
+        code_verifier: &str,
+    ) -> Result<OAuthTokenResponse, MatrixError> {
+        let body = json!({
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code": code,
+            "code_verifier": code_verifier,
+        });
+        self.send_json_to(Method::POST, &metadata.token_endpoint, Some(body))
+            .await.and_then(|value| serde_json::from_value(value).map_err(|error| MatrixError::decode(error.to_string())))
+    }
+
+    /// `POST /oauth2/token` with `grant_type=refresh_token`.
+    pub async fn refresh_oauth_session(
+        &self,
+        metadata: &AuthMetadata,
+        client_id: &str,
+        refresh_token: &str,
+    ) -> Result<OAuthTokenResponse, MatrixError> {
+        let body = json!({
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": refresh_token,
+        });
+        self.send_json_to(Method::POST, &metadata.token_endpoint, Some(body))
+            .await.and_then(|value| serde_json::from_value(value).map_err(|error| MatrixError::decode(error.to_string())))
+    }
+
+    /// `POST /oauth2/registration`: registers a native public client with PKCE support.
+    pub async fn register_native_client(
+        &self,
+        metadata: &AuthMetadata,
+        redirect_uri: &str,
+    ) -> Result<ClientRegistrationResponse, MatrixError> {
+        let Some(endpoint) = metadata.registration_endpoint.as_deref() else {
+            return Err(MatrixError::Unsupported("OAuth dynamic client registration"));
+        };
+        let body = json!({
+            "application_type": "native",
+            "client_name": "Rusty Teams",
+            "client_uri": "https://github.com/irony/rusty-teams-matrix",
+            "redirect_uris": [redirect_uri],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        });
+        self.send_json_to(Method::POST, endpoint, Some(body)).await
+            .and_then(|value| serde_json::from_value(value).map_err(|error| MatrixError::decode(error.to_string())))
+    }
+
+    /// Builds the MAS Authorization Code URL with PKCE S256.
+    pub fn oauth_authorize_url(
+        metadata: &AuthMetadata,
+        client_id: &str,
+        redirect_uri: &str,
+        state: &str,
+        code_challenge: &str,
+        device_id: &str,
+    ) -> Result<String, MatrixError> {
+        let mut url = Url::parse(&metadata.authorization_endpoint)
+            .map_err(|_| MatrixError::config("invalid authorization endpoint"))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("client_id", client_id);
+            query.append_pair("redirect_uri", redirect_uri);
+            query.append_pair("response_type", "code");
+            query.append_pair(
+                "scope",
+                &format!(
+                    "openid urn:matrix:client:api:* urn:matrix:client:device:{device_id}"
+                ),
+            );
+            query.append_pair("state", state);
+            query.append_pair("code_challenge", code_challenge);
+            query.append_pair("code_challenge_method", "S256");
+        }
+        Ok(url.into())
+    }
+
+    async fn send_json_to(
+        &self,
+        method: Method,
+        absolute_url: &str,
+        body: Option<Value>,
+    ) -> Result<Value, MatrixError> {
+        let url = Url::parse(absolute_url)
+            .map_err(|_| MatrixError::config("invalid OAuth endpoint"))?;
+        if url.scheme() != "https" && !matches!(url.host_str(), Some("127.0.0.1" | "localhost")) {
+            return Err(MatrixError::config("OAuth endpoint must use https"));
+        }
+        let response = self.http.request(method, absolute_url).json(&body.unwrap_or(Value::Null))
+            .send().await.map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(|error| MatrixError::transport(sanitize_transport_error(&error)))?;
+        if !status.is_success() {
+            return Err(api_error(status, &bytes));
+        }
+        serde_json::from_slice(&bytes).map_err(|error| MatrixError::decode(error.to_string()))
     }
 
     /// Exchanges a login token returned by the homeserver SSO callback for a session.

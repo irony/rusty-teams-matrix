@@ -312,10 +312,46 @@ Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.
  </picture>
 </a>
 
-## Matrix integration fork (experimental)
+> [!WARNING]
+> **Experimental Matrix support.** This is a fork focused on Matrix, not a finished replacement for the Teams client.
 
-This fork adds an experimental Matrix backend for selecting a Matrix homeserver instead of Microsoft Teams. Berget AI intends to connect it to `matrix.berget.ai`.
+## Matrix integration (experimental)
 
-Run with `cargo run -p app -- --matrix`. Use `--matrix-homeserver <URL>` to choose another homeserver. The default is `https://matrix.berget.ai`. The sign-in dialog accepts a Matrix access token from Element, validates it against `/account/whoami`, and stores it in the OS keyring. `RUSTY_TEAMS_MATRIX_TOKEN` and `MATRIX_ACCESS_TOKEN` remain available for scripted runs. The token should never be passed as a command-line argument.
+This fork adds a Matrix backend so Rusty Teams can connect to a Matrix homeserver instead of Microsoft Teams. The target homeserver is **`https://matrix.berget.ai`**, with Matrix Authentication Service at **`https://matrix-account.berget.ai`**.
 
-The current Matrix implementation is a chat-focused proof of concept. It supports joined rooms, recent and older history, sending and editing messages, reactions, typing notifications, and read receipts. End-to-end encryption, media upload, threads, spaces, calls, calendar, and Matrix OIDC/SSO inside the app are not implemented. Contributions are welcome; please keep tests free of real account data and tokens.
+### Run it
+
+```sh
+cargo run -p app -- --matrix
+```
+
+Use `--matrix-homeserver <URL>` to select another homeserver. The default is `https://matrix.berget.ai`.
+
+### Sign-in and tokens
+
+The app signs in through MAS using OAuth 2.0 Authorization Code + PKCE. Use the **Sign in** action to start the flow in your browser and complete the login at `matrix-account.berget.ai`. The browser returns to a loopback callback, the app exchanges the code for a short-lived Matrix access token and a refresh token, and stores both in the OS keyring. The token is never written to the SQLite cache, logs, or command-line arguments.
+
+The native OAuth client is registered for the loopback redirect `http://127.0.0.1:8765/callback`. If that port is busy, close the other process and retry.
+
+For scripted runs, `RUSTY_TEAMS_MATRIX_TOKEN` and `MATRIX_ACCESS_TOKEN` can still provide a Matrix access token. This is a compatibility path; the interactive MAS login is the intended flow.
+
+### Current status
+
+Implemented in the Matrix backend:
+
+- Joined rooms as chats, recent history, older history and cached messages
+- Sending, editing and deleting messages
+- Reactions, typing notifications and read receipts
+- Live room and message updates via Matrix sync
+- MAS OAuth login with PKCE and keyring-backed access/refresh tokens
+- Access-token refresh path and sign-out cleanup of the Matrix session
+
+Not yet implemented:
+
+- End-to-end encryption and device verification
+- Room creation, invites, leaving rooms and member administration
+- File and image upload in the Matrix path
+- Matrix threads and spaces
+- Calls, calendar, presence, activity feed and agents in the Matrix path
+
+The Matrix backend is exposed as a separate crate (`crates/matrix`), behind the existing sync engine's `Remote` abstraction. It is a compile-time backend, not a dynamically loaded plugin. Contributions are welcome; use synthetic fixtures and **never** commit real account data, tokens or screenshots from a real Matrix account.

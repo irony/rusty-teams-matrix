@@ -2068,91 +2068,84 @@ impl AppState {
         cx.notify();
     }
 
-    /// Opens the in-app Matrix sign-in dialog when no saved session exists.
+    /// Starts Matrix Authentication Service (MAS) sign-in in the OS browser once the
+    /// user clicks sign in. The loopback callback exchanges the code for a token pair and
+    /// saves both tokens in the OS keyring.
     pub fn begin_matrix_sign_in(&mut self, homeserver: String, cx: &mut Context<Self>) {
-        self.matrix_homeserver = homeserver;
-        self.matrix_sign_in_error = None;
-        self.matrix_sign_in_submitting = false;
-        self.matrix_sign_in_open = true;
-        self.connection = ConnectionState::LoginRequired;
-        self.refresh_connection_banner(cx);
-        cx.emit(AppEvent::Status);
-        cx.notify();
-    }
-
-    pub fn close_matrix_sign_in(&mut self, cx: &mut Context<Self>) {
         if self.matrix_sign_in_submitting {
             return;
         }
-        self.matrix_sign_in_open = false;
-        self.matrix_sign_in_error = None;
-        cx.notify();
-    }
-
-    /// Validates and stores a pasted Matrix access token, then starts the Matrix backend.
-    /// The token is deliberately moved through the runtime and never retained in AppState.
-    pub fn submit_matrix_token(
-        &mut self,
-        homeserver: String,
-        token: String,
-        cx: &mut Context<Self>,
-    ) {
-        let account = self.account.clone();
-        let store = self.store.clone();
-        let image_dir = crate::backend::image_directory(&account);
+        self.matrix_homeserver = homeserver.clone();
         self.matrix_sign_in_error = None;
         self.matrix_sign_in_submitting = true;
-        self.matrix_homeserver = homeserver.clone();
         self.connection = ConnectionState::Connecting;
         self.refresh_connection_banner(cx);
         cx.emit(AppEvent::Status);
+        let account = self.account.clone();
+        let store = self.store.clone();
+        let image_dir = crate::backend::image_directory(&account);
         cx.spawn(async move |this, cx| {
-            let host = homeserver.clone();
-            let session = crate::runtime::spawn(async move {
-                crate::matrix_auth::sign_in_with_token(&account, &host, &token).await
+            let host = homeserver;
+            let login = crate::runtime::spawn(async move {
+                crate::matrix_auth::begin_sso(&host).await
             })
             .await;
-            let receiver = match session {
-                Ok(Ok(session)) => {
-                    crate::backend::start_matrix_session(store, session, image_dir)
+            let pending = match login {
+                Ok(Ok(pending)) => pending,
+                Ok(Err(error)) => {
+                    this.update(cx, |state, cx| state.finish_matrix_sign_in(Err(error.to_string()), cx)).ok();
+                    return;
                 }
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
-            let receiver = match receiver {
-                Ok(receiver) => receiver,
                 Err(error) => {
-                    this.update(cx, |state, cx| {
-                        state.matrix_sign_in_submitting = false;
-                        state.matrix_sign_in_error = Some(error);
-                        state.connection = ConnectionState::LoginRequired;
-                        state.refresh_connection_banner(cx);
-                        cx.emit(AppEvent::Status);
-                        cx.notify();
-                    })
-                    .ok();
+                    this.update(cx, |state, cx| state.finish_matrix_sign_in(Err(error.to_string()), cx)).ok();
                     return;
                 }
             };
-            this.update(cx, |state, cx| {
-                state.matrix_sign_in_open = false;
-                state.matrix_sign_in_submitting = false;
-                state.matrix_sign_in_error = None;
-                cx.emit(AppEvent::Status);
-                cx.notify();
+            let url = pending.authorize_url.clone();
+            this.update(cx, |_, cx| app_base::open_link::open_url(cx, &url)).ok();
+            let session = crate::runtime::spawn(async move {
+                crate::matrix_auth::finish_sso(&account, pending).await
             })
-            .ok();
-            let mut receiver = receiver;
-            while let Some(event) = receiver.recv().await {
-                if this
-                    .update(cx, |state, cx| state.apply(event, cx))
-                    .is_err()
-                {
-                    break;
+            .await;
+            let outcome = match session {
+                Ok(Ok(session)) => crate::backend::start_matrix_session(store, session, image_dir)
+                    .map(|receiver| receiver),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            match outcome {
+                Ok(mut receiver) => {
+                    this.update(cx, |state, cx| state.finish_matrix_sign_in(Ok(()), cx)).ok();
+                    while let Some(event) = receiver.recv().await {
+                        if this.update(cx, |state, cx| state.apply(event, cx)).is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(error) => {
+                    this.update(cx, |state, cx| state.finish_matrix_sign_in(Err(error), cx)).ok();
                 }
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn finish_matrix_sign_in(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        self.matrix_sign_in_submitting = false;
+        match result {
+            Ok(()) => {
+                self.matrix_sign_in_open = false;
+                self.matrix_sign_in_error = None;
+            }
+            Err(error) => {
+                self.matrix_sign_in_error = Some(error);
+                self.connection = ConnectionState::LoginRequired;
+            }
+        }
+        self.refresh_connection_banner(cx);
+        cx.emit(AppEvent::Status);
+        cx.notify();
     }
 
     pub fn apply(&mut self, event: BackendEvent, cx: &mut Context<Self>) {

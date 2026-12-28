@@ -1262,9 +1262,8 @@ auth:
     sign_in_page: "Sign-in page: %{host}"
   matrix_sign_in:
     title: "Sign in to Matrix"
-    hint: "Paste a Matrix access token from Element. It is stored in your system keyring."
-    token_placeholder: "Access token"
-    token_hint: "Preview or copy the token from Element, then paste it here."
+    hint: "Continue in your browser to sign in with your Matrix account. Your session tokens are stored securely in your system keyring."
+    continue: "Continue in browser"
   email_prompt:
     title: Sign in to Teams
     hint: Enter your email so the app can tell a work or school account from a personal one.

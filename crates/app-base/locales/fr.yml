@@ -1262,9 +1262,8 @@ auth:
     sign_in_page: "Page de connexion : %{host}"
   matrix_sign_in:
     title: "Se connecter à Matrix"
-    hint: "Collez un jeton d’accès Matrix depuis Element. Il est stocké dans le trousseau de votre système."
-    token_placeholder: "Jeton d’accès"
-    token_hint: "Affichez ou copiez le jeton depuis Element, puis collez-le ici."
+    hint: "Continuez dans votre navigateur pour vous connecter avec votre compte Matrix. Les jetons de session sont conservés en sécurité dans le trousseau système."
+    continue: "Continuer dans le navigateur"
   email_prompt:
     title: Se connecter à Teams
     hint: "Saisissez votre adresse e-mail pour que l'application distingue un compte professionnel ou scolaire d'un compte personnel."

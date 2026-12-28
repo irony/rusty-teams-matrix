@@ -12,12 +12,12 @@ pub mod model;
 pub mod remote;
 
 pub use client::{
-    DEFAULT_HOMESERVER, DEFAULT_SYNC_TIMEOUT, MatrixClient, MatrixConfig, SyncOutcome,
+    DEFAULT_HOMESERVER, DEFAULT_SYNC_TIMEOUT, MATRIX_CLIENT_ID, MatrixClient, MatrixConfig, SyncOutcome,
 };
 pub use error::MatrixError;
 pub use mapping::{decode_cursor, encode_cursor};
 pub use media::{download_url_for_mxc, parse_mxc};
 pub use model::{
-    MatrixMembership, MatrixMessageType, MatrixRoomSnapshot, MatrixSyncResponse, RoomEvent,
-    SyncRooms,
+    AuthMetadata, ClientRegistrationResponse, MatrixMembership, MatrixMessageType,
+    MatrixRoomSnapshot, MatrixSyncResponse, OAuthTokenResponse, RoomEvent, SyncRooms,
 };

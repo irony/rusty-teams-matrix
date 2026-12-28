@@ -1262,9 +1262,8 @@ auth:
     sign_in_page: "登录页面：%{host}"
   matrix_sign_in:
     title: "登录 Matrix"
-    hint: "粘贴 Element 中的 Matrix 访问令牌。它将保存在系统钥匙串中。"
-    token_placeholder: "访问令牌"
-    token_hint: "在 Element 中查看或复制令牌，然后粘贴到此处。"
+    hint: "请在浏览器中继续以使用 Matrix 账户登录。会话令牌将安全地保存在系统钥匙串中。"
+    continue: "在浏览器中继续"
   email_prompt:
     title: 登录 Teams
     hint: 请输入电子邮件地址，以便应用区分工作或学校帐户与个人帐户。
